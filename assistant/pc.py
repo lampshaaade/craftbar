@@ -11,6 +11,7 @@ import json
 import os
 import re
 import socket
+import time
 import uuid
 from dataclasses import dataclass
 
@@ -34,6 +35,7 @@ class PhotoCraft:
         self.port, self.token_file, self.dir = port, token_file, bridge_dir
         self.sock = self.f = None
         self.n = 0
+        self.last = 0.0
 
     # ---- transport --------------------------------------------------------
     def connect(self):
@@ -75,10 +77,15 @@ class PhotoCraft:
             raise RuntimeError(f"PhotoCraft {method}: {reply.get('error')}")
         return reply.get("result")
 
+    IDLE_LIMIT = 25.0  # PhotoCraft closes connections idle for 30 s
+
     def call(self, method, params=None):
-        if self.sock is None:
+        if self.sock is None or time.monotonic() - self.last > self.IDLE_LIMIT:
             self.connect()
-        return self._send(method, params)
+        try:
+            return self._send(method, params)
+        finally:
+            self.last = time.monotonic()
 
     def run(self, command, params=None):
         return self.call("engine.execute", {"command": command, "params": params or {}})
@@ -205,6 +212,10 @@ class PhotoCraft:
             self.run("layer.fromBackground", {"layer": layer_id})
         self.run("layer.select", {"layer": layer_id})
         self.run("layer.layerMask.revealSelection", {"layer": layer_id})
+
+    def cancel_crop(self):
+        """Drop the Crop tool's pending frame (the options bar's Cancel = Escape)."""
+        self.call("ui.key", {"key": "Escape"})
 
     def _forget_temp_files(self):
         try:

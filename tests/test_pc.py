@@ -107,3 +107,15 @@ def test_image_rect_from_view():
     view = {"center": [512, 512], "zoom": 0.5, "doc_size": [1024, 1024]}
     # doc (0,0) -> 500 - 512*0.5 = 244 ; doc 1024 -> 500 + 256 = 756
     assert image_rect_from_view(area, view, ppp=1.0) == (244, 144, 756, 656)
+
+
+def test_reconnects_before_call_when_idle(server, monkeypatch):
+    s, tok = server
+    import assistant.pc as pcmod
+    now = [1000.0]
+    monkeypatch.setattr(pcmod.time, "monotonic", lambda: now[0])
+    pc = PhotoCraft(port=s.port, token_file=str(tok))
+    pc.call("ping")
+    now[0] += 26  # PhotoCraft drops connections idle for 30 s
+    pc.call("ping")
+    assert s.calls.count("auth") == 2
