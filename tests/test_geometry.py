@@ -162,3 +162,22 @@ def test_match_error_zero_on_exact_and_high_on_rotated():
     new2.paste(rot, (60, 0))
     off = locate_offset(old, new2)
     assert match_error(old, new2, off) > 20
+
+
+def test_locate_offset_narrow_strip_extended_up():
+    """Review: crop keeps x 600..1000 of a 1000 px image and adds 100 px on top (no central patch kept)."""
+    old = _noise(1000, 600, seed=5)
+    new = _Image.new("RGB", (400, 700), (255, 255, 255))
+    new.paste(old, (-600, 100))
+    off = locate_offset(old, new)
+    assert off == (-600, 100)
+
+
+def test_locate_offset_cut_left_extend_right():
+    old = _noise(1000, 600, seed=6)
+    new = _Image.new("RGB", (700, 600), (255, 255, 255))
+    new.paste(old, (-600, 0))
+    off = locate_offset(old, new)
+    assert off == (-600, 0)
+    from assistant.geometry import match_error
+    assert match_error(old, new, off) < 1

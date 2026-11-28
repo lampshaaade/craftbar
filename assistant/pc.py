@@ -11,6 +11,7 @@ import json
 import os
 import re
 import socket
+import threading
 import time
 import uuid
 from dataclasses import dataclass
@@ -35,6 +36,7 @@ class PhotoCraft:
         self.sock = self.f = None
         self.n = 0
         self.last = 0.0
+        self._lock = threading.RLock()
 
     # ---- transport --------------------------------------------------------
     def connect(self):
@@ -79,12 +81,14 @@ class PhotoCraft:
     IDLE_LIMIT = 25.0  # PhotoCraft closes connections idle for 30 s
 
     def call(self, method, params=None):
-        if self.sock is None or time.monotonic() - self.last > self.IDLE_LIMIT:
-            self.connect()
-        try:
-            return self._send(method, params)
-        finally:
-            self.last = time.monotonic()
+        # one request/reply at a time: threads sharing the socket would read each other's replies
+        with self._lock:
+            if self.sock is None or time.monotonic() - self.last > self.IDLE_LIMIT:
+                self.connect()
+            try:
+                return self._send(method, params)
+            finally:
+                self.last = time.monotonic()
 
     def run(self, command, params=None):
         return self.call("engine.execute", {"command": command, "params": params or {}})
@@ -116,11 +120,19 @@ class PhotoCraft:
         )
 
     def find_document(self, layer_id) -> int | None:
+        return self.find_document_by_ids([layer_id])
+
+    def find_document_by_ids(self, ids) -> int | None:
+        """Index of the open document holding any of these layer ids (unique within a PhotoCraft run)."""
+        wanted = set(ids)
         n = len(self.call("ui.inspect")["session"]["documents"])
         for i in range(n):
-            if layer_id in {l["id"] for l in self.run("document.inspect", {"document": i})["layers"]}:
+            if wanted & {l["id"] for l in self.run("document.inspect", {"document": i})["layers"]}:
                 return i
         return None
+
+    def history_len(self, doc: int) -> int:
+        return len(self.run("document.inspect", {"document": doc}).get("history") or [])
 
     # ---- export ---------------------------------------------------------------
     def _export_temp(self, temp, back_to) -> str:
@@ -168,8 +180,8 @@ class PhotoCraft:
             rgba.putalpha(mask.convert("L").resize(rgba.size))
         fname = f"pca_{uuid.uuid4().hex[:12]}_out.png"
         rgba.save(self.path(fname))
-        before = {l["id"] for l in self.run("document.inspect", {"document": doc})["layers"]}
         try:
+            before = {l["id"] for l in self.run("document.inspect", {"document": doc})["layers"]}
             self.call("app.open", {"path": fname})
         finally:
             os.remove(self.path(fname))
@@ -190,7 +202,9 @@ class PhotoCraft:
         self.run("document.activate", {"document": doc})
         after = [l["id"] for l in self.run("document.inspect", {"document": doc})["layers"]]
         new = [i for i in after if i not in before]
-        return new[0] if new else after[0]
+        if not new:  # never hand back one of the user's layers: callers may delete it
+            raise RuntimeError("Le calque n'a pas pu être ajouté")
+        return new[0]
 
     def delete_layer(self, doc: int, layer_id: int):
         self.run("document.activate", {"document": doc})
@@ -301,6 +315,23 @@ def _foreground_pid() -> int | None:
     return pid.value
 
 
+def is_photocraft_exe(path) -> bool:
+    return bool(path) and os.path.basename(str(path)).lower() == "photocraft.exe"
+
+
+def _process_path(pid: int) -> str | None:
+    k32 = ctypes.WinDLL("kernel32", use_last_error=True)
+    h = k32.OpenProcess(0x1000, False, pid)  # PROCESS_QUERY_LIMITED_INFORMATION
+    if not h:
+        return None
+    try:
+        buf = ctypes.create_unicode_buffer(1024)
+        size = wt.DWORD(1024)
+        return buf.value if k32.QueryFullProcessImageNameW(h, 0, buf, ctypes.byref(size)) else None
+    finally:
+        k32.CloseHandle(h)
+
+
 def _photocraft_window():
     """(pid, client rect on screen) of PhotoCraft's main window, or (None, None)."""
     if not _user32:
@@ -315,8 +346,11 @@ def _photocraft_window():
         buf = ctypes.create_unicode_buffer(n + 1)
         _user32.GetWindowTextW(hwnd, buf, n + 1)
         if "PhotoCraft" in buf.value:
-            found.append(hwnd)
-            return False
+            p = wt.DWORD()
+            _user32.GetWindowThreadProcessId(hwnd, ctypes.byref(p))
+            if is_photocraft_exe(_process_path(p.value)):  # not an Explorer window on H:\AI\PhotoCraft
+                found.append(hwnd)
+                return False
         return True
 
     _user32.EnumWindows(cb, 0)

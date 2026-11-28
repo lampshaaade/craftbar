@@ -15,6 +15,7 @@ from .geometry import ExpandPlan, context_rect, expand_mask, feather_px, gen_siz
 ROTATED_MSG = "Redressez le cadre pour l'extension générative"
 GREY = (128, 128, 128)
 Progress = Callable[[float, str], None] | None
+Make = Callable[..., Image.Image]  # make(seed, on_progress=None) -> image
 
 
 @dataclass
@@ -26,23 +27,36 @@ class ActionResult:
 
 @dataclass
 class VariationSession:
-    """Generated variants of one layer; switching swaps the layer in place."""
+    """Generated variants of one layer; switching swaps the layer in place.
+
+    The document is always found again by layer ids (unique within a PhotoCraft run), never by
+    index: tabs may be reordered or closed while a generation runs."""
     pc: object
-    doc: int
+    anchors: list               # layer ids of the document when the action started
     xy: tuple
     name: str
     mask: Image.Image | None
+    make: Make | None = None
+    rebuild: Callable[[str], Make] | None = None  # new prompt -> make
     images: list = field(default_factory=list)
     index: int = 0
     layer_id: int | None = None
-    make: Callable[[int], Image.Image] | None = None  # seed -> image (for "more")
+    doc: int | None = None
 
     @property
     def count(self):
         return len(self.images)
 
+    def _find_doc(self) -> int:
+        ids = ([self.layer_id] if self.layer_id is not None else []) + list(self.anchors)
+        doc = self.pc.find_document_by_ids(ids)
+        if doc is None:
+            raise LookupError("Le document d'origine a été fermé")
+        self.doc = doc
+        return doc
+
     def place_first(self):
-        self.layer_id = self.pc.place_layer(self.doc, self.images[0], self.xy, self.name, self.mask)
+        self.layer_id = self.pc.place_layer(self._find_doc(), self.images[0], self.xy, self.name, self.mask)
         self.index = 0
 
     def show(self, i: int):
@@ -50,16 +64,16 @@ class VariationSession:
         if i == self.index and self.layer_id is not None:
             return
         old = self.layer_id
-        self.doc = self.pc.find_document(old) if old is not None else self.doc
-        self.layer_id = self.pc.place_layer(self.doc, self.images[i], self.xy, self.name, self.mask, above_layer=old)
+        doc = self._find_doc()
+        self.layer_id = self.pc.place_layer(doc, self.images[i], self.xy, self.name, self.mask, above_layer=old)
         if old is not None:
-            self.pc.delete_layer(self.doc, old)
+            self.pc.delete_layer(doc, old)
         self.index = i
 
 
 def edge_extend(image: Image.Image, plan: ExpandPlan, blur: int = 24) -> Image.Image:
-    """Fill the added area by stretching the old image's border pixels outward, blurred, so neither the
-    sampler's start image nor the model's reference shows a hard edge where the old image ends."""
+    """Fill the added area by stretching the old image's border pixels outward, blurred, so the
+    sampler's start image shows no hard edge where the old image ends."""
     nw, nh = plan.new_size
     ow, oh = plan.old_size
     ox, oy = plan.offset
@@ -87,29 +101,42 @@ class Actions:
             raise LookupError("Aucun document ouvert")
         return st
 
-    def _run(self, name, progress: Progress, label: str, **values) -> Image.Image:
-        cb = (lambda f: progress(f, label)) if progress else None
-        return self.comfy.run(workflows.build(name, **values), on_progress=cb)[0]
+    def _run(self, name, on_progress, **values) -> Image.Image:
+        return self.comfy.run(workflows.build(name, **values), on_progress=on_progress)[0]
+
+    @staticmethod
+    def _cb(progress: Progress, label: str):
+        return (lambda f: progress(f, label)) if progress else None
 
     def _upload(self, img, kind):
         return self.comfy.upload(img, f"pca_{kind}_{uuid.uuid4().hex[:8]}.png")
 
     def _subject_mask(self, st, progress) -> Image.Image | None:
         img = self.pc.export_composite(st.index)
-        out = self._run("birefnet_mask", progress, "Analyse du sujet…", IMAGE=self._upload(img, "src"))
+        out = self._run("birefnet_mask", self._cb(progress, "Analyse du sujet…"), IMAGE=self._upload(img, "src"))
         return _mask_present(out.resize(img.size))
 
     @staticmethod
     def _seeds(n):
         return [random.randrange(2**31) for _ in range(n)]
 
-    def _variants(self, n, make, progress, label):
-        images = []
+    def _generate(self, s: VariationSession, n: int, progress: Progress, label: str) -> VariationSession:
+        """Add n variants to `s`; the first one is placed as soon as it exists (as Photoshop does).
+        A cancel or error once something has been placed keeps what was made."""
+        start = s.count
         for k, seed in enumerate(self._seeds(n)):
+            lab = f"{label} {k + 1}/{n}"
             if progress:
-                progress(0.0, f"{label} {k + 1}/{n}")
-            images.append(make(seed))
-        return images
+                progress(0.0, lab)
+            try:
+                s.images.append(s.make(seed, self._cb(progress, lab)))
+            except Exception:
+                if s.count > start and s.layer_id is not None:
+                    break
+                raise
+            if s.layer_id is None:
+                s.place_first()
+        return s
 
     # ---- selection actions ----------------------------------------------------
     def select_subject(self, progress: Progress = None) -> ActionResult:
@@ -142,8 +169,8 @@ class Actions:
         if not text.strip():
             return ActionResult(False, "Décrivez l'objet à sélectionner")
         img = self.pc.export_composite(st.index)
-        out = self._run("sam3_mask", progress, "Recherche de l'objet…", IMAGE=self._upload(img, "src"),
-                        PROMPT=text.strip())
+        out = self._run("sam3_mask", self._cb(progress, "Recherche de l'objet…"),
+                        IMAGE=self._upload(img, "src"), PROMPT=text.strip())
         m = _mask_present(out.resize(img.size))
         if m is None:
             return ActionResult(False, "Aucun objet trouvé")
@@ -157,19 +184,20 @@ class Actions:
             return ActionResult(False, "Décrivez l'image à générer")
         gw, gh = gen_size(st.width, st.height)
 
-        def make(seed):
-            out = self._run("qwen_t2i", progress, "Génération…", PROMPT=prompts.generate_prompt(text),
-                            SEED=seed, W=gw, H=gh)
-            return out.convert("RGB").resize((st.width, st.height), Image.LANCZOS)
+        def rebuild(prompt_text):
+            def make(seed, on_progress=None):
+                out = self._run("qwen_t2i", on_progress, PROMPT=prompts.generate_prompt(prompt_text),
+                                SEED=seed, W=gw, H=gh)
+                return out.convert("RGB").resize((st.width, st.height), Image.LANCZOS)
+            return make
 
-        s = VariationSession(self.pc, st.index, (0, 0), "Image générée", None, make=make)
-        s.images = self._variants(n, make, progress, "Génération")
-        s.place_first()
-        return ActionResult(True, "", s)
+        s = VariationSession(self.pc, list(st.layer_ids), (0, 0), "Image générée", None,
+                             make=rebuild(text), rebuild=rebuild)
+        return ActionResult(True, "", self._generate(s, n, progress, "Génération"))
 
-    def _inpaint(self, image: Image.Image, mask: Image.Image, prompt: str, progress, label,
-                 ref_image: Image.Image | None = None):
-        """Returns make(seed) -> image of image.size, generated inside `mask`.
+    def _inpaint(self, image: Image.Image, mask: Image.Image, prompt_fn: Callable[[str], str],
+                 ref_image: Image.Image | None = None) -> Callable[[str], Make]:
+        """Returns rebuild(text) -> make(seed, on_progress) -> image of image.size, generated in `mask`.
 
         The reference the model reads is `image` with the masked area painted grey (fill), or
         `ref_image` when given (expand: the old image alone, since Qwen tends to copy an empty area
@@ -183,12 +211,14 @@ class Actions:
             ref.paste(GREY, mask=msmall.point(lambda v: 255 if v >= 128 else 0))
         up_img, up_ref, up_mask = self._upload(small, "img"), self._upload(ref, "ref"), self._upload(msmall, "mask")
 
-        def make(seed):
-            out = self._run("qwen_fill", progress, label, IMAGE=up_img, REF=up_ref, MASK=up_mask,
-                            PROMPT=prompt, SEED=seed)
-            return out.convert("RGB").resize(image.size, Image.LANCZOS)
+        def rebuild(text):
+            def make(seed, on_progress=None):
+                out = self._run("qwen_fill", on_progress, IMAGE=up_img, REF=up_ref, MASK=up_mask,
+                                PROMPT=prompt_fn(text), SEED=seed)
+                return out.convert("RGB").resize(image.size, Image.LANCZOS)
+            return make
 
-        return make
+        return rebuild
 
     def generative_fill(self, text: str, n: int = 3, progress: Progress = None) -> ActionResult:
         st = self._doc()
@@ -202,15 +232,14 @@ class Actions:
         dil = sel.filter(ImageFilter.MaxFilter(2 * (f // 2) + 1))
         soft = np.asarray(dil.filter(ImageFilter.GaussianBlur(f / 2)), dtype=np.float32)
         layer_mask = Image.fromarray(np.where(np.asarray(dil) > 0, soft, 0).clip(0, 255).astype(np.uint8))
-        make = self._inpaint(image, sel, prompts.fill_prompt(text), progress, "Remplissage génératif…")
-        s = VariationSession(self.pc, st.index, (x, y), text.strip() or "Remplissage génératif", layer_mask, make=make)
-        s.images = self._variants(n, make, progress, "Remplissage")
-        s.place_first()
-        return ActionResult(True, "", s)
+        rebuild = self._inpaint(image, sel, prompts.fill_prompt)
+        s = VariationSession(self.pc, list(st.layer_ids), (x, y), text.strip() or "Remplissage génératif",
+                             layer_mask, make=rebuild(text), rebuild=rebuild)
+        return ActionResult(True, "", self._generate(s, n, progress, "Remplissage"))
 
+    # ---- expansion -------------------------------------------------------------------
     def _grow_canvas(self, plan: ExpandPlan):
         nw, nh = plan.new_size
-        ow, oh = plan.old_size
         ox, oy = plan.offset
         self.pc.run("layer.new.layerFromBackground", {"ifPresent": True, "select": False})
         # right/bottom first (anchored top-left), then left/top (anchored bottom-right);
@@ -221,13 +250,23 @@ class Actions:
                                          "extensionColor": "transparent"})
 
     def _commit_crop_plan(self, st) -> "tuple[ExpandPlan, Image.Image] | str | None":
+        """Commit the pending crop and work out where the old image went. On anything but a
+        usable expansion the crop is undone: ROTATED_MSG, or None when nothing was added."""
         old_size = (st.width, st.height)
         self.pc.commit_crop()
-        new_img = self.pc.export_composite(st.index)
-        self.pc.run("edit.undo", {})
-        old_img = self.pc.export_composite(st.index)
-        self.pc.run("edit.redo", {})
-        ox, oy = locate_offset(old_img, new_img)
+        try:
+            new_img = self.pc.export_composite(st.index)
+            self.pc.run("edit.undo", {})
+            old_img = self.pc.export_composite(st.index)
+            self.pc.run("edit.redo", {})
+        except Exception:
+            self._undo_to(st.index, self.pc.history_len(st.index) - 1)
+            raise
+        try:
+            ox, oy = locate_offset(old_img, new_img)
+        except ValueError:
+            self.pc.run("edit.undo", {})
+            return ROTATED_MSG
         if match_error(old_img, new_img, (ox, oy)) > 6:  # a turned frame: the old image was resampled
             self.pc.run("edit.undo", {})
             return ROTATED_MSG
@@ -238,12 +277,24 @@ class Actions:
             return None
         return ExpandPlan(old_size, (nw, nh), (ox, oy)), old_img
 
+    def _undo_to(self, doc, h0):
+        try:
+            self.pc.run("document.activate", {"document": doc})
+            while self.pc.history_len(doc) > h0:
+                self.pc.run("edit.undo", {})
+        except Exception:
+            pass
+
     def generative_expand(self, text: str, n: int = 3, plan: ExpandPlan | None = None, from_crop: bool = False,
-                          progress: Progress = None) -> ActionResult:
+                          progress: Progress = None, preset: str | None = None) -> ActionResult:
         st = self._doc()
         if from_crop and abs(st.crop_angle or 0.0) > 1e-3:
             return ActionResult(False, ROTATED_MSG)
+        if preset is not None:  # built here, from this very document (not from a stale poll)
+            from .geometry import expand_preset
+            plan = expand_preset((st.width, st.height), preset)
         if from_crop:
+            h0 = None  # read after the commit: PhotoCraft refuses document commands while a crop is pending
             # PhotoCraft does not report the pending frame: commit it (as Done would), then find
             # where the old image landed by peeking at it through undo/redo.
             got = self._commit_crop_plan(st)
@@ -252,12 +303,21 @@ class Actions:
             if got == ROTATED_MSG:
                 return ActionResult(False, ROTATED_MSG)
             plan, old_img = got
+            h0 = self.pc.history_len(st.index) - 1  # rolling back undoes the committed crop too
         elif plan is None or plan.new_size == plan.old_size:
             return ActionResult(False, "Rien à étendre")
         else:
+            h0 = self.pc.history_len(st.index)
             self.pc.run("document.activate", {"document": st.index})
             old_img = self.pc.export_composite(st.index)
             self._grow_canvas(plan)
+        try:
+            return self._expand_generate(st, plan, old_img, text, n, progress)
+        except Exception:
+            self._undo_to(st.index, h0)  # no grown, empty canvas left behind
+            raise
+
+    def _expand_generate(self, st, plan, old_img, text, n, progress) -> ActionResult:
         image = self.pc.export_composite(st.index)
         if image.size != plan.new_size:
             image = image.resize(plan.new_size)
@@ -265,15 +325,18 @@ class Actions:
         # The sampler regenerates 48 px into the old image with a soft edge (a hard noise-mask edge
         # leaves a visible line); the layer fades back to the original pixels well before that edge.
         mask = Image.fromarray(expand_mask(plan, overlap=48)).filter(ImageFilter.GaussianBlur(8))
-        make = self._inpaint(image, mask, prompts.expand_prompt(text), progress, "Extension générative…",
-                             ref_image=old_img)
+        rebuild = self._inpaint(image, mask, prompts.expand_prompt, ref_image=old_img)
         ramp = Image.fromarray(expand_mask(plan, overlap=24)).filter(ImageFilter.GaussianBlur(8))
         layer_mask = Image.fromarray(np.maximum(np.asarray(ramp), expand_mask(plan, overlap=0)))
-        s = VariationSession(self.pc, st.index, (0, 0), "Extension générative", layer_mask, make=make)
-        s.images = self._variants(n, make, progress, "Extension")
-        s.place_first()
-        return ActionResult(True, "", s)
+        s = VariationSession(self.pc, list(st.layer_ids), (0, 0), "Extension générative", layer_mask,
+                             make=rebuild(text), rebuild=rebuild)
+        return ActionResult(True, "", self._generate(s, n, progress, "Extension"))
 
-    def more(self, session: VariationSession, n: int, progress: Progress = None):
-        session.images += self._variants(n, session.make, progress, "Variante")
-        session.show(session.count - n)
+    def more(self, session: VariationSession, n: int, progress: Progress = None, text: str | None = None):
+        """More variants of the same layer; with `text`, generated from that new prompt."""
+        if text is not None and session.rebuild:
+            session.make = session.rebuild(text)
+        before = session.count
+        self._generate(session, n, progress, "Variante")
+        if session.count > before:
+            session.show(before)

@@ -10,6 +10,7 @@ def _st(layers):
 
 class Session:
     doc = 0
+    anchors = [1]
     layer_id = 2
     index = 0
     count = 3
@@ -43,3 +44,54 @@ def test_session_dropped_when_layer_deleted_by_user():
     app.poll_pc = type("P", (), {"state": lambda self: _st([1])})()
     app.tick()
     assert app.session is None
+
+
+def _poll(state_fn):
+    return type("P", (), {"state": lambda self: state_fn()})()
+
+
+def test_session_kept_while_user_looks_at_another_document():
+    app = App()
+    app.session = Session()
+    app.poll_pc = _poll(lambda: _st([10, 11]))   # another document is active
+    app.tick()
+    assert app.session is not None
+
+
+def test_result_mode_back_on_the_session_document_even_if_its_index_changed():
+    app = App()
+    s = Session()
+    s.doc = 3                                     # stale index (a tab before it was closed)
+    app.session = s
+    pushed = []
+    app.js = pushed.append
+    app.poll_pc = _poll(lambda: _st([1, 2]))
+    app.tick()
+    assert pushed and pushed[-1]["mode"] == "result"
+
+
+def test_session_dropped_when_photocraft_connection_is_lost():
+    from assistant.pc import PhotoCraftUnavailable
+    app = App()
+    app.session = Session()
+
+    def boom():
+        raise PhotoCraftUnavailable("x")
+    app.poll_pc = _poll(boom)
+    app.poll_once()
+    assert app.session is None
+
+
+def test_message_when_photocraft_in_front_but_channel_down(monkeypatch):
+    from assistant.pc import PhotoCraftUnavailable
+    import assistant.app as appmod
+    app = App()
+    pushed = []
+    app.js = pushed.append
+
+    def boom():
+        raise PhotoCraftUnavailable("PhotoCraft n'est pas joignable (lancez « PhotoCraft IA.bat »)")
+    app.poll_pc = _poll(boom)
+    monkeypatch.setattr(appmod, "photocraft_in_front", lambda: True)
+    app.poll_once()
+    assert pushed and pushed[-1]["mode"] == "message" and "PhotoCraft IA.bat" in pushed[-1]["message"]

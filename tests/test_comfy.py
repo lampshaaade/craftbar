@@ -35,3 +35,36 @@ def test_live_upload_and_error():
     }
     with pytest.raises(ComfyError):
         c.run(prompt)
+
+
+def test_ensure_running_starts_comfy_only_once(monkeypatch):
+    import threading
+    import assistant.comfy as cm
+    started = []
+    state = {"up": False}
+    monkeypatch.setattr(cm.subprocess, "Popen", lambda *a, **k: (started.append(1), threading.Timer(0.5, lambda: state.update(up=True)).start()))
+    monkeypatch.setattr(cm.os, "makedirs", lambda *a, **k: None)
+    monkeypatch.setattr("builtins.open", lambda *a, **k: None)
+    c = ComfyClient()
+    monkeypatch.setattr(c, "alive", lambda: state["up"])
+    ts = [threading.Thread(target=c.ensure_running, kwargs={"timeout": 5}) for _ in range(3)]
+    [t.start() for t in ts]
+    [t.join() for t in ts]
+    assert len(started) == 1
+
+
+def test_lost_websocket_is_reported_as_comfy_unavailable(monkeypatch):
+    import assistant.comfy as cm
+
+    class WS:
+        def recv(self):
+            raise cm.websocket.WebSocketConnectionClosedException("Connection to remote host was lost.")
+
+        def close(self):
+            pass
+
+    monkeypatch.setattr(cm.websocket, "create_connection", lambda *a, **k: WS())
+    c = ComfyClient()
+    monkeypatch.setattr(c, "_json", lambda path, data=None: {"prompt_id": "p"})
+    with pytest.raises(ComfyUnavailable):
+        c.run({})

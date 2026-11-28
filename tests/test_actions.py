@@ -63,6 +63,12 @@ class FakePC:
     def find_document(self, layer_id):
         return 0
 
+    def find_document_by_ids(self, ids):
+        return 0
+
+    def history_len(self, doc):
+        return 1
+
     def names(self):
         return [c[0] if c[0] != "run" else c[1] for c in self.calls]
 
@@ -229,11 +235,18 @@ class CropPC(FakePC):
         self.new = Image.new("RGB", (100 + added_left, 100), (255, 255, 255))
         self.new.paste(self.old, (added_left, 0))
         self.committed = False
+        self.pending = True  # a crop frame is pending: PhotoCraft refuses document commands
 
     def commit_crop(self):
         self.calls.append(("commit_crop",))
         self.committed = True
+        self.pending = False
         self.st.width, self.st.height = self.new.size
+
+    def history_len(self, doc):
+        if self.pending:
+            raise RuntimeError("PhotoCraft engine.execute: command is unavailable while a modal dialog is open")
+        return 2 if self.committed else 1
 
     def run(self, command, params=None):
         self.calls.append(("run", command, params))
@@ -289,3 +302,109 @@ def test_expand_model_mask_reaches_48px_inside_with_soft_edge():
     assert row[50 + 30] >= 200            # regenerated well inside the old edge
     assert 0 < row[50 + 52] < 255         # soft transition, no hard border for the sampler
     assert row[50 + 120] == 0
+
+
+# ---- review fixes -------------------------------------------------------------
+from assistant.comfy import ComfyError
+
+
+class HistPC(FakePC):
+    """FakePC with an undo history, layer-id document lookup and a configurable target document."""
+
+    def __init__(self, st, doc_for_ids=0, **kw):
+        super().__init__(st, **kw)
+        self.hist = ["Open"]
+        self.doc_for_ids = doc_for_ids
+
+    def history_len(self, doc):
+        return len(self.hist)
+
+    def run(self, command, params=None):
+        self.calls.append(("run", command, params))
+        if command == "edit.undo":
+            self.hist.pop()
+        elif command in ("image.canvasSize", "layer.new.layerFromBackground"):
+            self.hist.append(command)
+        return {}
+
+    def find_document_by_ids(self, ids):
+        self.calls.append(("find_by_ids", tuple(ids)))
+        return self.doc_for_ids
+
+
+class ScriptedComfy(FakeComfy):
+    """Fails on the Nth generation (1-based) with `exc`, reports progress, records order."""
+
+    def __init__(self, fail_at=None, exc=None, log=None):
+        super().__init__()
+        self.fail_at, self.exc, self.n = fail_at, exc, 0
+        self.log = log if log is not None else []
+
+    def run(self, prompt, on_progress=None):
+        self.n += 1
+        self.log.append(("gen", self.n))
+        if on_progress:
+            on_progress(0.5)
+        if self.fail_at == self.n:
+            raise self.exc
+        return super().run(prompt, on_progress)
+
+
+def test_first_variant_is_placed_before_the_others_are_generated():
+    log = []
+    pc = HistPC(_state())
+    pc.place_layer = (lambda orig: (lambda *a, **k: (log.append(("place",)), orig(*a, **k))[1]))(pc.place_layer)
+    Actions(pc, ScriptedComfy(log=log)).generate_image("x", n=3)
+    assert log[:3] == [("gen", 1), ("place",), ("gen", 2)]
+
+
+def test_cancel_after_first_variant_keeps_what_was_made():
+    pc = HistPC(_state())
+    r = Actions(pc, ScriptedComfy(fail_at=2, exc=ComfyError("Annulé"))).generate_image("x", n=3)
+    assert r.ok and r.session.count == 1 and r.session.layer_id is not None
+
+
+def test_progress_label_shows_variant_counter():
+    labels = []
+    pc = HistPC(_state())
+    Actions(pc, ScriptedComfy()).generate_image("x", n=2, progress=lambda f, lab: labels.append(lab))
+    assert any("1/2" in l for l in labels) and any("2/2" in l for l in labels)
+
+
+def test_expand_failure_rolls_the_canvas_back():
+    pc = HistPC(_state(width=100, height=100))
+    plan = ExpandPlan((100, 100), (150, 100), (50, 0))
+    with pytest.raises(ComfyError):
+        Actions(pc, ScriptedComfy(fail_at=1, exc=ComfyError("boom"))).generative_expand("", n=1, plan=plan)
+    assert pc.hist == ["Open"]
+    assert "place_layer" not in pc.names()
+
+
+def test_expand_from_crop_where_old_image_is_lost_is_undone():
+    pc = CropPC()
+    pc.new = Image.new("RGB", (150, 100), (255, 255, 255))   # nothing of the old image left
+    r = Actions(pc, FakeComfy()).generative_expand("", n=1, from_crop=True)
+    assert not r.ok and not pc.committed and "place_layer" not in pc.names()
+
+
+def test_result_lands_in_the_document_found_by_layer_ids():
+    sel = Image.new("L", (1000, 800), 0)
+    sel.paste(255, (400, 300, 600, 400))
+    pc = HistPC(_state(index=0, has_selection=True, selection_bounds=(400, 300, 600, 400), layer_ids=[7, 8]),
+                doc_for_ids=2, sel_mask=sel)
+    Actions(pc, FakeComfy()).generative_fill("x", n=1)
+    placed = [c for c in pc.calls if c[0] == "place_layer"][0]
+    assert placed[1] == 2
+    assert ("find_by_ids", (7, 8)) in pc.calls
+
+
+def test_new_prompt_in_result_mode_is_used():
+    pc = HistPC(_state(width=100, height=100))
+    comfy = FakeComfy()
+    a = Actions(pc, comfy)
+    r = a.generative_expand("", n=1, plan=ExpandPlan((100, 100), (150, 100), (50, 0)))
+    a.more(r.session, 1, text="un phare")
+    last = comfy.prompts[-1]
+    enc = next(n for n in last.values() if n["class_type"] == "TextEncodeQwenImage21")
+    assert "un phare" in enc["inputs"]["prompt"]
+    assert r.session.count == 2

@@ -111,32 +111,56 @@ def _ssd_map(big: np.ndarray, patch: np.ndarray) -> np.ndarray:
     return sq - 2 * corr + (patch ** 2).sum()
 
 
+def _find_patch(g_new, patch):
+    """Best top-left of `patch` in `g_new` and its mean squared error (coarse FFT, then refined)."""
+    ph, pw = patch.shape
+    H, W = g_new.shape
+    if ph > H or pw > W:
+        return None, None
+    mu = patch.mean()  # centring keeps the FFT sums small and precise
+    big, pat = g_new - mu, patch - mu
+    k = max(1, int(np.ceil(max(H, W) / 640)))
+    sb = big[: H // k * k, : W // k * k].reshape(H // k, k, W // k, k).mean((1, 3))
+    sp = pat[: ph // k * k, : pw // k * k].reshape(ph // k, k, pw // k, k).mean((1, 3))
+    if sp.shape[0] > sb.shape[0] or sp.shape[1] > sb.shape[1] or sp.size == 0:
+        return None, None
+    m = _ssd_map(sb, sp)
+    y, x = np.unravel_index(np.argmin(m), m.shape)
+    best, best_err = None, None
+    for yy in range(max(0, y * k - 2 * k), min(H - ph, y * k + 2 * k) + 1):
+        for xx in range(max(0, x * k - 2 * k), min(W - pw, x * k + 2 * k) + 1):
+            err = ((big[yy: yy + ph, xx: xx + pw] - pat) ** 2).mean()
+            if best_err is None or err < best_err:
+                best, best_err = (xx, yy), err
+    return best, best_err
+
+
 def locate_offset(old, new) -> tuple[int, int]:
     """Where the old image's top-left lands in `new` (after a crop that grew and/or cut the canvas).
 
-    A central patch of the old image (half its size, always kept by an expanding crop) is found in
-    the new canvas by SSD on reduced grey images, then refined at full resolution."""
+    A crop may keep any part of the old image, so patches (a quarter of its size) from a 3x3 grid
+    over it are each searched in the new canvas; the best-matching one gives the offset.
+    Raises ValueError when no part of the old image can be found."""
     g_old = np.asarray(old.convert("L"), dtype=np.float64)
     g_new = np.asarray(new.convert("L"), dtype=np.float64)
     oh, ow = g_old.shape
-    ph, pw = max(8, oh // 2), max(8, ow // 2)
-    py, px = (oh - ph) // 2, (ow - pw) // 2
-    mu = g_old[py: py + ph, px: px + pw].mean()  # centring keeps the FFT sums small and precise
-    g_old, g_new = g_old - mu, g_new - mu
-    k = max(1, int(np.ceil(max(g_new.shape) / 2048)))
-    small_new = g_new[: g_new.shape[0] // k * k, : g_new.shape[1] // k * k]
-    small_new = small_new.reshape(small_new.shape[0] // k, k, small_new.shape[1] // k, k).mean((1, 3))
-    patch = g_old[py: py + ph, px: px + pw]
-    sp = patch[: ph // k * k, : pw // k * k].reshape(ph // k, k, pw // k, k).mean((1, 3))
-    m = _ssd_map(small_new, sp)
-    y, x = np.unravel_index(np.argmin(m), m.shape)
-    best, best_err = None, None
-    for yy in range(max(0, y * k - 2 * k), min(g_new.shape[0] - ph, y * k + 2 * k) + 1):
-        for xx in range(max(0, x * k - 2 * k), min(g_new.shape[1] - pw, x * k + 2 * k) + 1):
-            err = ((g_new[yy: yy + ph, xx: xx + pw] - patch) ** 2).mean()
-            if best_err is None or err < best_err:
-                best, best_err = (xx, yy), err
-    return int(best[0] - px), int(best[1] - py)
+    ph, pw = max(8, oh // 4), max(8, ow // 4)
+    found = None
+    for fy in (0.125, 0.5, 0.875):
+        for fx in (0.125, 0.5, 0.875):
+            py = min(max(0, int(oh * fy) - ph // 2), oh - ph)
+            px = min(max(0, int(ow * fx) - pw // 2), ow - pw)
+            patch = g_old[py: py + ph, px: px + pw]
+            if patch.std() < 2:  # flat patches match anywhere
+                continue
+            pos, err = _find_patch(g_new, patch)
+            if pos is not None and (found is None or err < found[0]):
+                found = (err, pos[0] - px, pos[1] - py)
+            if found is not None and found[0] < 0.5:  # exact match: no need to look further
+                return int(found[1]), int(found[2])
+    if found is None:
+        raise ValueError("old image not found in the cropped canvas")
+    return int(found[1]), int(found[2])
 
 
 def match_error(old, new, offset) -> float:

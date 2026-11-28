@@ -5,6 +5,7 @@ import io
 import json
 import os
 import subprocess
+import threading
 import time
 import urllib.error
 import urllib.parse
@@ -33,6 +34,7 @@ class ComfyClient:
         self.url = url.rstrip("/")
         self.autostart = autostart
         self.client_id = uuid.uuid4().hex
+        self._start_lock = threading.Lock()  # the startup thread and a first click must not both start it
 
     # ---- server -------------------------------------------------------------
     def alive(self) -> bool:
@@ -43,6 +45,10 @@ class ComfyClient:
             return False
 
     def ensure_running(self, timeout: float = 120) -> None:
+        with self._start_lock:
+            self._ensure_running(timeout)
+
+    def _ensure_running(self, timeout):
         if self.alive():
             return
         if self.autostart:
@@ -89,6 +95,12 @@ class ComfyClient:
         return f"{r['subfolder']}/{r['name']}" if r.get("subfolder") else r["name"]
 
     def run(self, prompt: dict, on_progress: Callable[[float], None] | None = None) -> list[Image.Image]:
+        try:
+            return self._run(prompt, on_progress)
+        except (websocket.WebSocketException, OSError) as e:  # ComfyUI died or was closed mid-run
+            raise ComfyUnavailable(r"La connexion à ComfyUI a été perdue (voir H:\AI\logs\comfyui.log)") from e
+
+    def _run(self, prompt, on_progress):
         ws = websocket.create_connection(f"{self.url.replace('http', 'ws', 1)}/ws?clientId={self.client_id}",
                                          timeout=600)
         try:

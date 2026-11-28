@@ -16,8 +16,7 @@ import webview
 from .actions import Actions, ActionResult
 from .comfy import ComfyClient, ComfyError, ComfyUnavailable
 from .controller import BAR_SIZE, layout
-from .geometry import expand_preset
-from .pc import PhotoCraft, PhotoCraftUnavailable
+from .pc import PhotoCraft, PhotoCraftUnavailable, _foreground_pid, _photocraft_window
 
 log = logging.getLogger("barre")
 UI = Path(__file__).parent / "ui" / "index.html"
@@ -32,6 +31,12 @@ user32.FindWindowW.restype = W.HWND
 SW_HIDE, SW_SHOWNOACTIVATE = 0, 4
 HWND_TOPMOST = W.HWND(-1)
 SWP_NOSIZE, SWP_NOACTIVATE, SWP_NOZORDER = 0x0001, 0x0010, 0x0004
+
+
+def photocraft_in_front() -> bool:
+    """PhotoCraft's own window (matched by its executable) is the foreground window."""
+    pid, _ = _photocraft_window()
+    return bool(pid) and _foreground_pid() == pid
 
 
 class App:
@@ -100,16 +105,28 @@ class App:
     # ---- polling ---------------------------------------------------------------
     def poll_loop(self):
         while True:
-            try:
-                self.tick()
-                time.sleep(0.25)
-            except PhotoCraftUnavailable:
-                self.state = None
+            time.sleep(self.poll_once())
+
+    def poll_once(self) -> float:
+        """One poll; returns how long to wait before the next one."""
+        try:
+            self.tick()
+            return 0.25
+        except PhotoCraftUnavailable as e:
+            self.state = None
+            # layer ids are only unique within one PhotoCraft run: a restart makes the session meaningless
+            self.session = None
+            if photocraft_in_front():  # started without the control channel (Start menu…): say so
+                self._show(True)
+                if self.pushed != {"mode": "message", "message": str(e)}:
+                    self.pushed = {"mode": "message", "message": str(e)}
+                    self.js({"mode": "message", "message": str(e), "error": True})
+            else:
                 self._show(False)
-                time.sleep(2)
-            except Exception:
-                traceback.print_exc()
-                time.sleep(1)
+            return 2.0
+        except Exception:
+            traceback.print_exc()
+            return 1.0
 
     def tick(self):
         was_busy = self.busy or time.time() < self.busy_until
@@ -125,12 +142,16 @@ class App:
         if sel != self.last_sel:
             self.hidden_by_user = False
             self.last_sel = sel
-        result = bool(self.session and st and st.index == self.session.doc and self.session.layer_id in st.layer_ids)
+        session = self.session  # one consistent view: other threads may replace it meanwhile
+        # layer ids are unique within a PhotoCraft run, so they identify the session's document
+        # whatever its tab index (tabs get reordered or closed)
+        result = bool(session and st and session.layer_id in st.layer_ids)
+        on_session_doc = bool(session and st and (set(session.anchors) | {session.layer_id}) & set(st.layer_ids))
         # only a state read while nothing ran can prove the generated layer is gone (it is swapped
-        # during a variation change, and a read taken mid-swap would wrongly drop the session)
-        if self.session and st and not result and not was_busy and not self.busy \
-                and self.session.layer_id not in st.layer_ids:
-            self.session = None
+        # during a variation change, and a read taken mid-swap would wrongly drop the session);
+        # and only on the session's own document (another document never holds that layer)
+        if session and st and on_session_doc and not result and not was_busy and not self.busy:
+            self.session = session = None
         lay = layout(st, self.focused, busy=self.busy, result=result, pinned_at=self.pinned_at)
         if not lay.visible or self.hidden_by_user:
             self._show(False)
@@ -142,7 +163,7 @@ class App:
             return
         payload = {"mode": mode}
         if result:
-            payload.update(index=self.session.index, count=self.session.count)
+            payload.update(index=session.index, count=session.count)
         if payload != self.pushed:
             self.pushed = payload
             self.js(payload)
@@ -156,16 +177,17 @@ class App:
         self.pushed = None
         self.js({"mode": "message", "message": text, "error": error})
 
-    def run_action(self, fn, *args, **kw):
+    def run_action(self, fn, *args, needs_comfy: bool = True, **kw):
         with self.lock:
             if self.busy:
                 return
             self.busy = True
-        self.js({"mode": "busy", "progress": 0, "label": "Démarrage de l'IA…"})
+        self.js({"mode": "busy", "progress": 0, "label": "Démarrage de l'IA…" if needs_comfy else "…"})
 
         def work():
             try:
-                self.comfy.ensure_running()
+                if needs_comfy:
+                    self.comfy.ensure_running()
                 r: ActionResult = fn(*args, progress=self._progress, **kw)
                 if r.session:
                     self.session = r.session
@@ -235,11 +257,11 @@ class Api:
         self._app.run_action(self._app.actions.generative_expand, text, self._app.variants, from_crop=True)
 
     def expand_preset(self, name, text=""):
-        st = self._app.state
-        if not st:
+        if not self._app.state:
             return
-        plan = expand_preset((st.width, st.height), name)
-        self._app.run_action(self._app.actions.generative_expand, text or "", self._app.variants, plan=plan)
+        self._app.session_text = (text or "").strip()
+        # the plan is built in the worker, from the document actually being expanded
+        self._app.run_action(self._app.actions.generative_expand, text or "", self._app.variants, preset=name)
 
     def regenerate(self, text):
         a = self._app
@@ -247,15 +269,14 @@ class Api:
         if not s:
             return
         text = (text or "").strip()
-        # same prompt (or empty field) = more variants of this layer; a new prompt = a new generation
-        if text and text != a.session_text:
-            if s.name == "Image générée":
-                return self.generate_image(text)
-            if s.name != "Extension générative" and a.state and a.state.has_selection:
-                return self.generative_fill(text)
+        # same prompt (or empty field) = more variants; a new prompt = new variants from that prompt,
+        # on the same layer and area (fill, expansion or generated image alike)
+        new_prompt = text if text and text != a.session_text else None
+        if new_prompt is not None:
+            a.session_text = new_prompt
 
         def more(progress=None):
-            a.actions.more(s, a.variants, progress)
+            a.actions.more(s, a.variants, progress, text=new_prompt)
             return ActionResult(True)
         a.run_action(more)
 
@@ -268,7 +289,7 @@ class Api:
         def show(progress=None):
             s.show(s.index + int(delta))
             return ActionResult(True)
-        a.run_action(show)
+        a.run_action(show, needs_comfy=False)  # variants are already in memory
 
     def close_result(self):
         self._app.session = None
@@ -284,6 +305,8 @@ class Api:
         self._safe("select.deselect")
 
     def _safe(self, command):
+        if self._app.busy:  # never interleave with a running action's PhotoCraft edits
+            return
         try:
             self._app.work_pc.run(command, {})
         except Exception as e:
