@@ -31,9 +31,10 @@ function render() {
 }
 
 function fit() {
-  const bar = $("#bar"), menu = $("#menu");
-  const w = Math.max(bar.offsetWidth, menu.hidden ? 0 : 310);
-  const h = menu.hidden ? bar.offsetHeight : 48 + menu.offsetHeight + 4;
+  const bar = $("#bar");
+  const panel = [$("#menu"), $("#harmo")].find((p) => !p.hidden);
+  const w = Math.max(bar.offsetWidth, panel ? 310 : 0);
+  const h = panel ? 48 + panel.offsetHeight + 4 : bar.offsetHeight;
   api()?.resize(Math.ceil(w), Math.ceil(h));
 }
 
@@ -76,8 +77,22 @@ function go() {
 document.addEventListener("click", (e) => {
   const b = e.target.closest("button");
   if (!b) {
-    if (!e.target.closest("#menu")) $("#menu").hidden = true, fit();
+    if (!e.target.closest(".menu")) { $("#menu").hidden = true; $("#harmo").hidden = true; fit(); }
     return;
+  }
+  if (b.dataset.dir) {
+    $$(".seg button").forEach((x) => x.classList.toggle("sel", x === b));
+    return;
+  }
+  if (b.id === "h-apply") {
+    const dir = $(".seg button.sel").dataset.dir;
+    api().harmonize({
+      direction: dir, density: $("#h-density").checked, definition: $("#h-definition").checked,
+      wb: $("#h-wb").checked, saturation: $("#h-saturation").checked,
+      strength: +$("#h-strength").value / 100, ai: $("#h-ai").checked,
+    });
+    $("#harmo").hidden = true;
+    return fit();
   }
   if (b.dataset.prompt) return openPrompt(b.dataset.prompt, b.dataset.placeholder);
   if (b.id === "go") return go();
@@ -85,7 +100,8 @@ document.addEventListener("click", (e) => {
   if (b.dataset.n) { st.variants = +b.dataset.n; api().set_variations(st.variants); return render(); }
   const act = b.dataset.act;
   if (!act) return;
-  if (act === "menu") { $("#menu").hidden = !$("#menu").hidden; return render(); }
+  if (act === "menu") { $("#harmo").hidden = true; $("#menu").hidden = !$("#menu").hidden; return render(); }
+  if (act === "harmo") { $("#menu").hidden = true; $("#harmo").hidden = !$("#harmo").hidden; return render(); }
   if (act === "close") return closePrompt();
   if (act === "prev") return api().variation(-1);
   if (act === "next") return api().variation(1);
@@ -99,6 +115,7 @@ $("#prompt").addEventListener("keydown", (e) => {
   if (e.key === "Escape") closePrompt();
 });
 $(".grip").addEventListener("mousedown", () => api().dragged());
+$("#h-strength").addEventListener("input", (e) => { $("#h-strength-v").textContent = `${e.target.value} %`; });
 $("#pin").addEventListener("change", (e) => api().pin(e.target.checked));
 $("#native").addEventListener("change", (e) => api().set_native(e.target.checked));
 window.addEventListener("focus", () => api()?.set_focused(true));

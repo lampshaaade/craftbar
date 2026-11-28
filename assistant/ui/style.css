@@ -38,3 +38,8 @@ input[type=text]:focus { border-color: var(--blue); }
 .menu-item { width: 100%; justify-content: flex-start; }
 .check { display: flex; align-items: center; gap: 8px; padding: 6px 4px; }
 [hidden] { display: none !important; }
+.seg button.sel { background: var(--blue); color: #fff; }
+.slider { display: flex; align-items: center; gap: 8px; padding: 6px 4px; }
+.slider input { flex: 1; accent-color: var(--blue); }
+#h-strength-v { width: 40px; text-align: right; color: var(--muted); font-variant-numeric: tabular-nums; }
+button.wide { width: 100%; justify-content: center; margin-top: 6px; }

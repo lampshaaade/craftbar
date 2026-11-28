@@ -28,3 +28,17 @@ def background_prompt(text: str) -> str:
     return (f"Replace everything except the subject with this background: {t}. Keep the subject exactly "
             "where it is, with the same size and pose. Match the lighting, perspective and colours, and add a "
             "natural contact shadow under the subject.")
+
+
+ASPECTS = {"density": "brightness", "definition": "contrast", "wb": "white balance", "saturation": "saturation"}
+
+
+def harmonize_prompt(direction: str, aspects: list[str]) -> str:
+    """direction 'subject': the subject adapts to the background; 'background': the reverse."""
+    what = ", ".join(ASPECTS[a] for a in aspects) or "brightness, contrast, white balance and saturation"
+    if direction == "subject":
+        return (f"Relight and colour-grade the subject so it matches the background: same {what} and the same "
+                "light direction and colour temperature. Keep the subject's shape, identity, pose and details "
+                "unchanged.")
+    return (f"Colour-grade the background so it matches the subject: same {what} and the same light and "
+            "colour temperature. Keep the background's content and layout unchanged.")

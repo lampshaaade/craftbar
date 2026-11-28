@@ -130,3 +130,35 @@ def test_live_generate_background_behind_cutout(env):
     ids = [l["id"] for l in layers]
     assert ids.index(r.session.layer_id) == ids.index(subject) + 1     # right below the subject
     _snap(pc, idx, "background_beach.png")
+
+
+def _cutout_on_generated_background(pc, a):
+    assert a.remove_background().ok
+    subject = pc.state().active_layer
+    assert a.generate_background("a snowy mountain at dusk, cold blue light", n=1).ok
+    pc.run("layer.select", {"layer": subject})
+    return subject
+
+
+def test_live_harmonize_subject_to_background(env):
+    pc, a, idx = env
+    subject = _cutout_on_generated_background(pc, a)
+    _snap(pc, idx, "harmo_before.png")
+    r = a.harmonize("subject", strength=0.8)
+    assert r.ok, r.message_fr
+    ids = [l["id"] for l in pc.run("document.inspect", {"document": idx})["layers"]]
+    assert ids.index(r.session.layer_id) == ids.index(subject) - 1      # right above the subject
+    _snap(pc, idx, "harmo_subject_to_bg.png")
+
+
+def test_live_harmonize_background_to_subject_and_ai(env):
+    pc, a, idx = env
+    subject = _cutout_on_generated_background(pc, a)
+    r = a.harmonize("background", strength=0.8)
+    assert r.ok, r.message_fr
+    _snap(pc, idx, "harmo_bg_to_subject.png")
+    pc.delete_layer(idx, r.session.layer_id)
+    pc.run("layer.select", {"layer": subject})
+    r = a.harmonize("subject", strength=0.6, use_ai=True, n=1)
+    assert r.ok, r.message_fr
+    _snap(pc, idx, "harmo_subject_ai.png")

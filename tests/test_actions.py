@@ -473,3 +473,86 @@ def test_generate_background_layer_goes_right_behind_the_subject():
     r.session.show(1)
     last = [c for c in pc.calls if c[0] == "place_layer"][-1]
     assert last[6] == new_id
+
+
+# ---- harmonise subject / background colours -----------------------------------------------
+class HarmoPC(SubjectPC):
+    """Subject (layer 7, cold blue disc) over background (layer 3, warm orange)."""
+
+    def __init__(self, below=3):
+        super().__init__()
+        from PIL import ImageDraw
+        self.layer_img = Image.new("RGBA", (200, 100), (0, 0, 0, 0))
+        ImageDraw.Draw(self.layer_img).ellipse((60, 10, 140, 90), fill=(70, 90, 160, 255))
+        self.bg_img = Image.new("RGBA", (200, 100), (215, 150, 80, 255))
+        self.below = below
+
+    def layer_below(self, doc, layer_id):
+        return self.below if layer_id == 7 else None
+
+    def export_layer_rgba(self, doc, layer_id):
+        self.calls.append(("export_layer_rgba", doc, layer_id))
+        return (self.layer_img if layer_id == 7 else self.bg_img).copy()
+
+    def export_composite(self, doc, crop=None):
+        self.calls.append(("export_composite", doc, crop))
+        comp = self.bg_img.copy()
+        comp.alpha_composite(self.layer_img)
+        return comp.convert("RGB")
+
+
+OPTS = dict(density=True, definition=True, wb=True, saturation=True)
+
+
+def _placed(pc):
+    return [c for c in pc.calls if c[0] == "place_layer"]
+
+
+def test_harmonise_subject_to_background_warms_the_subject_above_it():
+    pc = HarmoPC()
+    r = Actions(pc, FakeComfy()).harmonize("subject", strength=1.0, **OPTS)
+    assert r.ok, r.message_fr
+    p = _placed(pc)[0]
+    assert p[4] == "Sujet harmonisé" and p[6] == 7            # right above the subject
+    assert np.asarray(p[5])[50, 100] >= 250 and np.asarray(p[5])[5, 5] == 0   # mask = subject alpha
+    img = r.session.images[0]
+    r_, g_, b_ = img.getpixel((100, 50))
+    assert r_ > b_                                             # the cold subject now has the warm cast
+
+
+def test_harmonise_background_to_subject_adds_a_layer_above_the_background():
+    pc = HarmoPC()
+    r = Actions(pc, FakeComfy()).harmonize("background", strength=1.0, **OPTS)
+    assert r.ok
+    p = _placed(pc)[0]
+    assert p[4] == "Fond harmonisé" and p[6] == 3               # above the background, under the subject
+    r_, g_, b_ = r.session.images[0].getpixel((5, 5))
+    assert b_ > 80                                             # the warm background moved towards the blue subject
+
+
+def test_harmonise_needs_a_layer_below_a_cutout_and_an_option():
+    assert Actions(HarmoPC(below=None), FakeComfy()).harmonize("subject", **OPTS).message_fr == \
+        "Il faut un calque de fond sous le sujet"
+    pc = HarmoPC()
+    pc.layer_img = Image.new("RGBA", (200, 100), (10, 10, 10, 255))
+    assert Actions(pc, FakeComfy()).harmonize("subject", **OPTS).message_fr == "Sélectionnez le calque détouré"
+    r = Actions(HarmoPC(), FakeComfy()).harmonize("subject", density=False, definition=False, wb=False,
+                                                    saturation=False)
+    assert not r.ok and "Cochez" in r.message_fr
+
+
+def test_harmonise_with_ai_runs_a_light_partial_denoise_on_the_subject():
+    pc = HarmoPC()
+    comfy = FakeComfy()
+    ups = _uploads(comfy)
+    r = Actions(pc, comfy).harmonize("subject", strength=0.5, use_ai=True, n=2, **OPTS)
+    assert r.ok and r.session.count == 2
+    wf = comfy.prompts[-1]
+    sig = next(n for n in wf.values() if n["class_type"] == "ManualSigmas")["inputs"]["sigmas"]
+    assert not sig.startswith("1.0")                           # starts part-way: the subject is kept
+    enc = next(n for n in wf.values() if n["class_type"] == "TextEncodeQwenImage21")["inputs"]["prompt"]
+    assert "white balance" in enc and "background" in enc
+    m = np.asarray(next(v for k, v in ups.items() if "_mask_" in k).resize((200, 100)))
+    assert m[50, 100] >= 200 and m[5, 5] <= 50                 # only the subject is reworked
+    p = _placed(pc)[0]
+    assert p[6] == 7 and p[4] == "Sujet harmonisé (IA)"

@@ -162,3 +162,13 @@ def test_find_document_by_ids(server, monkeypatch):
     monkeypatch.setattr(pc, "run", lambda c, p=None: {"layers": [{"id": i} for i in docs[p["document"]]]})
     assert pc.find_document_by_ids([42, 9]) == 1
     assert pc.find_document_by_ids([42]) is None
+
+
+def test_layer_below(server, monkeypatch):
+    s, tok = server
+    pc = PhotoCraft(port=s.port, token_file=str(tok))
+    layers = [{"id": 9}, {"id": 7}, {"id": 3}]          # PhotoCraft lists the top layer first
+    monkeypatch.setattr(pc, "run", lambda c, p=None: {"layers": layers})
+    assert pc.layer_below(0, 9) == 7
+    assert pc.layer_below(0, 7) == 3
+    assert pc.layer_below(0, 3) is None

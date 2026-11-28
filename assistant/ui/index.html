@@ -13,6 +13,7 @@
     <button data-act="select_subject"><svg viewBox="0 0 16 16"><circle cx="8" cy="5" r="2.6"/><path d="M3 14c.6-3 2.6-4.6 5-4.6s4.4 1.6 5 4.6"/></svg>Sélectionner le sujet</button>
     <button data-act="remove_background"><svg viewBox="0 0 16 16"><rect x="2" y="2" width="12" height="12" rx="2" stroke-dasharray="2 2"/><circle cx="8" cy="7" r="2"/><path d="M5 13c.5-2 1.6-3 3-3s2.5 1 3 3"/></svg>Supprimer l'arrière-plan</button>
     <button data-prompt="generate_background" data-placeholder="Décrivez le décor (ex. : une plage au coucher du soleil)…" title="Génère un décor derrière le calque détouré actif"><svg viewBox="0 0 16 16"><rect x="1.5" y="3" width="13" height="10" rx="1.5"/><path d="M1.5 11l4-3.5 3 2.5 2-1.5 4 3"/><circle cx="8" cy="7" r="1.6"/></svg>Générer un arrière-plan</button>
+    <button data-act="harmo" title="Accorder les couleurs du sujet et du fond"><svg viewBox="0 0 16 16"><circle cx="6" cy="8" r="4.2"/><circle cx="10" cy="8" r="4.2"/></svg>Harmoniser</button>
     <button data-prompt="generate_image" data-placeholder="Décrivez l'image à générer…"><svg viewBox="0 0 16 16"><path d="M8 1.5l1.5 4 4 1.5-4 1.5L8 12.5l-1.5-4-4-1.5 4-1.5z"/></svg>Générer une image</button>
   </div>
 
@@ -48,6 +49,21 @@
   <button class="icon more" data-act="menu" title="Plus d'options">⋯</button>
 </div>
 
+<div id="harmo" class="menu" hidden>
+  <div class="menu-title">Harmoniser les couleurs</div>
+  <div class="row seg">
+    <button data-dir="subject" class="sel" title="Le sujet (calque actif) s'adapte au fond">Sujet → fond</button>
+    <button data-dir="background" title="Le fond (calque dessous) s'adapte au sujet">Fond → sujet</button>
+  </div>
+  <label class="check"><input type="checkbox" id="h-density" checked> Densité (luminosité)</label>
+  <label class="check"><input type="checkbox" id="h-definition" checked> Définition (contraste)</label>
+  <label class="check"><input type="checkbox" id="h-wb" checked> Balance des blancs</label>
+  <label class="check"><input type="checkbox" id="h-saturation" checked> Saturation</label>
+  <label class="slider">Intensité <input type="range" id="h-strength" min="0" max="100" value="70"><span id="h-strength-v">70 %</span></label>
+  <label class="check"><input type="checkbox" id="h-ai"> IA Qwen : ré-éclairage (3 variantes, plus lent)</label>
+  <button class="primary wide" id="h-apply">Appliquer</button>
+</div>
+
 <div id="menu" class="menu" hidden>
   <div class="menu-title">Étendre la toile</div>
   <div class="row">
@@ -61,6 +77,7 @@
   </div>
   <label class="check"><input type="checkbox" id="native"> Sujet / arrière-plan : outils PhotoCraft</label>
   <label class="check"><input type="checkbox" id="pin"> Épingler la position</label>
+  <button class="menu-item" data-act="harmo">Harmoniser les couleurs…</button>
   <button class="menu-item" data-act="reset_position">Réinitialiser la position</button>
   <button class="menu-item" data-act="hide">Masquer la barre</button>
 </div>

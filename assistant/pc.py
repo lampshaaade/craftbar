@@ -131,6 +131,12 @@ class PhotoCraft:
                 return i
         return None
 
+    def layer_below(self, doc: int, layer_id: int) -> int | None:
+        """The layer right under `layer_id` in the stack (document.inspect lists the top layer first)."""
+        ids = [l["id"] for l in self.run("document.inspect", {"document": doc})["layers"]]
+        i = ids.index(layer_id) if layer_id in ids else -1
+        return ids[i + 1] if 0 <= i < len(ids) - 1 else None
+
     def history_len(self, doc: int) -> int:
         return len(self.run("document.inspect", {"document": doc}).get("history") or [])
 

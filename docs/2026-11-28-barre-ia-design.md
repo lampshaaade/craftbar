@@ -137,3 +137,10 @@ Les 3 variantes sont générées l'une après l'autre (graines différentes), et
 - **Consigne** : obligatoire (« Décrivez l'arrière-plan »). Texte envoyé au modèle : « Replace everything except the subject with this background: {texte}. Keep the subject exactly where it is, with the same size and pose. Match the lighting, perspective and colours, and add a natural contact shadow under the subject. »
 - **Génération** : Qwen 2.1 Turbo en mode remplissage, sur toute la toile. Le masque de génération couvre tout sauf le cœur du sujet (alpha érodé de max(2 px, 0,4 % du côté), seuil 250), pour que le fond se prolonge sous les contours semi-transparents. La référence et l'image de départ montrent le sujet sur un fond gris 128.
 - **Résultat** : un calque « Arrière-plan : {texte} » qui couvre la toile, placé juste sous le sujet. Le sujet et les autres calques ne sont pas modifiés. 3 variantes, flèches ‹ › et nouvelle consigne comme pour les autres actions.
+
+## Ajout du 28/11/2026 : Harmoniser (fait en autonomie, à valider par l'utilisateur)
+
+- **Bouton** « Harmoniser » (barre sans sélection, et menu ⋯). Il ouvre un panneau avec le sens (**Sujet → fond** ou **Fond → sujet**), des cases **Densité** (moyenne L), **Définition** (écart type L), **Balance des blancs** (moyennes a/b) et **Saturation** (dispersion a/b), un curseur **Intensité** (70 % par défaut) et une option **IA Qwen**.
+- **Sujet** = le calque actif détouré ; **fond** = le calque juste en dessous. Le fond est mesuré là où le sujet ne le couvre pas.
+- **Sans IA** : transfert statistique en Lab, avec des limites « compositing » pour transposer l'écart d'éclairage sans recopier les couleurs : balance des blancs à la moitié de l'écart, contraste ×0,6 à ×1,6, saturation ×0,7 à ×1,4. Le résultat est un calque (« Sujet harmonisé » ou « Fond harmonisé ») placé au-dessus du calque corrigé, avec le masque du sujet le cas échéant.
+- **IA Qwen** : retouche légère (img2img) avec la fin du planning Turbo, 2 à 6 pas selon l'intensité. Le masque couvre le sujet, ou le fond hors du cœur du sujet. La consigne cite les aspects cochés. 3 variantes.

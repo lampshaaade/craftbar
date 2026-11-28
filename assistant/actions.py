@@ -43,6 +43,7 @@ class VariationSession:
     layer_id: int | None = None
     doc: int | None = None
     behind: int | None = None   # layer id the result must sit right below (generated background)
+    above: int | None = None    # layer id the result must sit right above (harmonised copy)
 
     @property
     def count(self):
@@ -58,7 +59,7 @@ class VariationSession:
 
     def place_first(self):
         self.layer_id = self.pc.place_layer(self._find_doc(), self.images[0], self.xy, self.name, self.mask,
-                                            above_layer=self.behind)
+                                            above_layer=self.behind if self.behind is not None else self.above)
         if self.behind is not None:  # copies land above the selected layer: one step down puts it behind
             self.pc.run("layer.arrange.sendBackward", {"layer": self.layer_id})
         self.index = 0
@@ -200,7 +201,8 @@ class Actions:
         return ActionResult(True, "", self._generate(s, n, progress, "Génération"))
 
     def _inpaint(self, image: Image.Image, mask: Image.Image, prompt_fn: Callable[[str], str],
-                 ref_image: Image.Image | None = None) -> Callable[[str], Make]:
+                 ref_image: Image.Image | None = None, workflow: str = "qwen_fill",
+                 **extra) -> Callable[[str], Make]:
         """Returns rebuild(text) -> make(seed, on_progress) -> image of image.size, generated in `mask`.
 
         The reference the model reads is `image` with the masked area painted grey (fill), or
@@ -217,8 +219,8 @@ class Actions:
 
         def rebuild(text):
             def make(seed, on_progress=None):
-                out = self._run("qwen_fill", on_progress, IMAGE=up_img, REF=up_ref, MASK=up_mask,
-                                PROMPT=prompt_fn(text), SEED=seed)
+                out = self._run(workflow, on_progress, IMAGE=up_img, REF=up_ref, MASK=up_mask,
+                                PROMPT=prompt_fn(text), SEED=seed, **extra)
                 return out.convert("RGB").resize(image.size, Image.LANCZOS)
             return make
 
@@ -262,6 +264,73 @@ class Actions:
         s = VariationSession(self.pc, list(st.layer_ids), (0, 0), f"Arrière-plan : {text.strip()}", None,
                              make=rebuild(text), rebuild=rebuild, behind=st.active_layer)
         return ActionResult(True, "", self._generate(s, n, progress, "Arrière-plan"))
+
+    # ---- colour harmonisation ------------------------------------------------------------
+    # Turbo schedule tail used for a light rework (img2img): more steps = stronger change.
+    _SIG = [1.0, 0.978453, 0.95418, 0.926626, 0.89508, 0.845148, 0.704534, 0.414568, 0.0]
+
+    @classmethod
+    def _refine_sigmas(cls, strength: float) -> str:
+        steps = int(round(2 + 4 * min(max(strength, 0.0), 1.0)))  # 2..6 steps, never the full 8
+        return ", ".join(f"{v:g}" for v in cls._SIG[-(steps + 1):])
+
+    def harmonize(self, direction: str = "subject", density: bool = True, definition: bool = True, wb: bool = True,
+                  saturation: bool = True, strength: float = 0.7, use_ai: bool = False, n: int = 3,
+                  progress: Progress = None) -> ActionResult:
+        """Match the colours of the cut-out active layer and the layer right below it.
+        direction 'subject' adjusts the subject to the background, 'background' the reverse.
+        The result is a new layer right above the adjusted one; nothing is changed in place."""
+        from .color import transfer
+        st = self._doc()
+        aspects = [k for k, on in (("density", density), ("definition", definition), ("wb", wb),
+                                   ("saturation", saturation)) if on]
+        if not aspects and not use_ai:
+            return ActionResult(False, "Cochez au moins un réglage (densité, définition, balance des blancs…)")
+        subj_id = st.active_layer
+        bg_id = self.pc.layer_below(st.index, subj_id)
+        if bg_id is None:
+            return ActionResult(False, "Il faut un calque de fond sous le sujet")
+        subj = self.pc.export_layer_rgba(st.index, subj_id)
+        alpha = subj.getchannel("A")
+        a = np.asarray(alpha)
+        if a.min() >= 250 or a.max() < 128:
+            return ActionResult(False, "Sélectionnez le calque détouré")
+        bg = self.pc.export_layer_rgba(st.index, bg_id)
+        ba = np.asarray(bg.getchannel("A"))
+        subj_core = a >= 200
+        bg_area = (ba >= 200) & (a < 128)  # background measured where the subject does not cover it
+        subj_rgb, bg_rgb = np.asarray(subj.convert("RGB")), np.asarray(bg.convert("RGB"))
+
+        if use_ai:
+            comp = self.pc.export_composite(st.index)
+            if direction == "subject":
+                mask, name, above, layer_mask = alpha, "Sujet harmonisé (IA)", subj_id, alpha
+            else:
+                core = alpha.point(lambda v: 255 if v >= 250 else 0).filter(ImageFilter.MinFilter(5))
+                mask, name, above, layer_mask = core.point(lambda v: 255 - v), "Fond harmonisé (IA)", bg_id, None
+            sigmas = self._refine_sigmas(strength)
+            rebuild = self._inpaint(comp, mask, lambda _t: prompts.harmonize_prompt(direction, aspects),
+                                    ref_image=comp, workflow="qwen_refine", SIGMAS=sigmas)
+            s = VariationSession(self.pc, list(st.layer_ids), (0, 0), name, layer_mask, make=rebuild(""),
+                                 rebuild=rebuild, above=above)
+            return ActionResult(True, "", self._generate(s, n, progress, "Harmonisation"))
+
+        from .color import NATURAL
+        opts = dict(density=density, definition=definition, wb=wb, saturation=saturation, **NATURAL)
+        try:
+            if direction == "subject":
+                out = transfer(subj_rgb, a > 0, bg_rgb, bg_area, strength=strength, **opts)
+                name, above, layer_mask = "Sujet harmonisé", subj_id, alpha
+            else:
+                out = transfer(bg_rgb, ba > 0, subj_rgb, subj_core, strength=strength, **opts)
+                name, above = "Fond harmonisé", bg_id
+                layer_mask = bg.getchannel("A") if ba.min() < 250 else None
+        except ValueError:
+            return ActionResult(False, "Pas assez de pixels pour comparer le sujet et le fond")
+        s = VariationSession(self.pc, list(st.layer_ids), (0, 0), name, layer_mask, above=above)
+        s.images = [Image.fromarray(out)]
+        s.place_first()
+        return ActionResult(True, "", s)
 
     # ---- expansion -------------------------------------------------------------------
     def _grow_canvas(self, plan: ExpandPlan):

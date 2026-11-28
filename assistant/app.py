@@ -250,6 +250,15 @@ class Api:
         self._app.session_text = text.strip()
         self._app.run_action(self._app.actions.generate_background, text, self._app.variants)
 
+    def harmonize(self, opts):
+        o = dict(opts or {})
+        a = self._app
+        a.run_action(a.actions.harmonize, o.get("direction", "subject"),
+                     density=bool(o.get("density", True)), definition=bool(o.get("definition", True)),
+                     wb=bool(o.get("wb", True)), saturation=bool(o.get("saturation", True)),
+                     strength=float(o.get("strength", 0.7)), use_ai=bool(o.get("ai", False)), n=a.variants,
+                     needs_comfy=bool(o.get("ai", False)))
+
     def generative_fill(self, text):
         self._app.session_text = text.strip()
         self._app.run_action(self._app.actions.generative_fill, text, self._app.variants)

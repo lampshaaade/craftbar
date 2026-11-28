@@ -8,7 +8,7 @@ from functools import lru_cache
 from pathlib import Path
 
 DIR = Path(__file__).resolve().parents[1] / "workflows"
-NAMES = ("birefnet_mask", "sam3_mask", "qwen_t2i", "qwen_fill")
+NAMES = ("birefnet_mask", "sam3_mask", "qwen_t2i", "qwen_fill", "qwen_refine")
 _PH = re.compile(r"^\$([A-Z_]+)$")
 
 
