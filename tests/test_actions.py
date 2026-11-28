@@ -191,8 +191,22 @@ def test_expand_layer_mask_ramps_into_old_image():
     assert all(a >= b for a, b in zip(row[40:110], row[41:111]))  # monotonic ramp
 
 
-def test_expand_reference_has_no_hard_edge():
-    """The model copies hard edges from its reference: the added area must continue the border pixels."""
+def test_expand_reference_is_the_original_image_only():
+    """Qwen copies its reference: an empty (grey or stretched) area in it often comes back unchanged.
+    The reference is therefore the old image alone; the grown canvas only shapes the latent."""
+    pc = CropPC()
+    comfy = FakeComfy()
+    uploads = {}
+    comfy.upload = lambda img, name: uploads.setdefault(name, img) and name
+    Actions(pc, comfy).generative_expand("", n=1, from_crop=True)
+    ref = next(v for k, v in uploads.items() if "_ref_" in k)
+    assert ref.size[0] / ref.size[1] == pytest.approx(1.0, abs=0.02)   # old image is 100x100
+    a = np.asarray(ref.resize((100, 100), Image.LANCZOS), dtype=float).ravel()
+    b = np.asarray(pc.old, dtype=float).ravel()
+    assert np.corrcoef(a, b)[0, 1] > 0.9      # the old image (up to resampling), not the grown canvas
+
+
+def test_expand_preset_reference_is_exported_before_growing():
     pc = FakePC(_state(width=200, height=100))
     comfy = FakeComfy()
     uploads = {}
@@ -200,8 +214,78 @@ def test_expand_reference_has_no_hard_edge():
     plan = ExpandPlan((200, 100), (250, 100), (50, 0))
     Actions(pc, comfy).generative_expand("", n=1, plan=plan, from_crop=False)
     ref = next(v for k, v in uploads.items() if "_ref_" in k)
-    a = np.asarray(ref.convert("RGB")).astype(int)
-    scale = a.shape[1] / 250
-    edge = int(50 * scale)
-    # FakePC's composite is a flat (10,20,30): no grey 128 may appear next to it
-    assert abs(a[a.shape[0] // 2, edge - 3] - np.array([10, 20, 30])).max() < 20
+    assert ref.size[0] / ref.size[1] == pytest.approx(2.0, abs=0.05)
+    names = pc.names()
+    assert names.index("export_composite") < names.index("image.canvasSize")
+
+
+class CropPC(FakePC):
+    """Simulates PhotoCraft committing a crop frame that adds 50 px on the left of a 100x100 image."""
+
+    def __init__(self, added_left=50):
+        super().__init__(_state(width=100, height=100, tool="Crop", task_bar_rect=[0, 0, 10, 10]))
+        rng = np.random.default_rng(3)
+        self.old = Image.fromarray(rng.integers(0, 255, (100, 100, 3), dtype=np.uint8))
+        self.new = Image.new("RGB", (100 + added_left, 100), (255, 255, 255))
+        self.new.paste(self.old, (added_left, 0))
+        self.committed = False
+
+    def commit_crop(self):
+        self.calls.append(("commit_crop",))
+        self.committed = True
+        self.st.width, self.st.height = self.new.size
+
+    def run(self, command, params=None):
+        self.calls.append(("run", command, params))
+        if command == "edit.undo":
+            self.committed = False
+        if command == "edit.redo":
+            self.committed = True
+        return {}
+
+    def export_composite(self, doc, crop=None):
+        self.calls.append(("export_composite", doc, crop))
+        return (self.new if self.committed else self.old).copy()
+
+
+def test_expand_from_crop_commits_and_locates_old_image():
+    pc = CropPC()
+    r = Actions(pc, FakeComfy()).generative_expand("", n=1, from_crop=True)
+    assert r.ok, r.message_fr
+    assert "commit_crop" in pc.names() and "image.canvasSize" not in pc.names()
+    assert pc.committed  # redone after peeking at the old image
+    placed = [c for c in pc.calls if c[0] == "place_layer"][0]
+    assert placed[2] == (150, 100) and placed[3] == (0, 0)
+    mask = np.asarray(placed[5])
+    assert mask[50, 10] == 255 and mask[50, 120] == 0
+
+
+def test_expand_from_crop_that_adds_nothing_is_undone():
+    pc = CropPC(added_left=0)
+    r = Actions(pc, FakeComfy()).generative_expand("", n=1, from_crop=True)
+    assert not r.ok and "au-delà" in r.message_fr
+    assert not pc.committed and "place_layer" not in pc.names()
+
+
+def test_expand_from_rotated_crop_is_undone():
+    pc = CropPC()
+    pc.new = Image.new("RGB", (150, 100), (255, 255, 255))
+    pc.new.paste(pc.old.rotate(180), (50, 0))
+    r = Actions(pc, FakeComfy()).generative_expand("", n=1, from_crop=True)
+    assert not r.ok and r.message_fr == ROTATED_MSG
+    assert not pc.committed and "place_layer" not in pc.names()
+
+
+def test_expand_model_mask_reaches_48px_inside_with_soft_edge():
+    pc = FakePC(_state(width=200, height=100))
+    comfy = FakeComfy()
+    uploads = {}
+    comfy.upload = lambda img, name: uploads.setdefault(name, img) and name
+    plan = ExpandPlan((200, 100), (250, 100), (50, 0))
+    Actions(pc, comfy).generative_expand("", n=1, plan=plan, from_crop=False)
+    m = next(v for k, v in uploads.items() if "_mask_" in k)
+    a = np.asarray(m.resize((250, 100))).astype(int)
+    row = a[50]
+    assert row[50 + 30] >= 200            # regenerated well inside the old edge
+    assert 0 < row[50 + 52] < 255         # soft transition, no hard border for the sampler
+    assert row[50 + 120] == 0

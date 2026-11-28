@@ -10,7 +10,7 @@ import numpy as np
 from PIL import Image, ImageFilter
 
 from . import prompts, workflows
-from .geometry import ExpandPlan, context_rect, expand_mask, feather_px, gen_size
+from .geometry import ExpandPlan, context_rect, expand_mask, feather_px, gen_size, locate_offset, match_error
 
 ROTATED_MSG = "Redressez le cadre pour l'extension générative"
 GREY = (128, 128, 128)
@@ -167,15 +167,19 @@ class Actions:
         s.place_first()
         return ActionResult(True, "", s)
 
-    def _inpaint(self, image: Image.Image, mask: Image.Image, prompt: str, progress, label, grey_ref: bool = True):
+    def _inpaint(self, image: Image.Image, mask: Image.Image, prompt: str, progress, label,
+                 ref_image: Image.Image | None = None):
         """Returns make(seed) -> image of image.size, generated inside `mask`.
 
-        grey_ref: paint the masked area grey in the reference (fill); otherwise the reference is `image`
-        as given (expand passes an edge-extended canvas, whose grey border the model would redraw)."""
+        The reference the model reads is `image` with the masked area painted grey (fill), or
+        `ref_image` when given (expand: the old image alone, since Qwen tends to copy an empty area
+        of its reference back unchanged)."""
         gw, gh = gen_size(*image.size)
         small, msmall = image.resize((gw, gh), Image.LANCZOS), mask.resize((gw, gh), Image.BILINEAR)
-        ref = small.copy()
-        if grey_ref:
+        if ref_image is not None:
+            ref = ref_image.convert("RGB").resize(gen_size(*ref_image.size), Image.LANCZOS)
+        else:
+            ref = small.copy()
             ref.paste(GREY, mask=msmall.point(lambda v: 255 if v >= 128 else 0))
         up_img, up_ref, up_mask = self._upload(small, "img"), self._upload(ref, "ref"), self._upload(msmall, "mask")
 
@@ -216,27 +220,54 @@ class Actions:
         self.pc.run("image.canvasSize", {"width": nw, "height": nh, "anchor": "bottomRight",
                                          "extensionColor": "transparent"})
 
+    def _commit_crop_plan(self, st) -> "tuple[ExpandPlan, Image.Image] | str | None":
+        old_size = (st.width, st.height)
+        self.pc.commit_crop()
+        new_img = self.pc.export_composite(st.index)
+        self.pc.run("edit.undo", {})
+        old_img = self.pc.export_composite(st.index)
+        self.pc.run("edit.redo", {})
+        ox, oy = locate_offset(old_img, new_img)
+        if match_error(old_img, new_img, (ox, oy)) > 6:  # a turned frame: the old image was resampled
+            self.pc.run("edit.undo", {})
+            return ROTATED_MSG
+        nw, nh = new_img.size
+        ow, oh = old_size
+        if ox <= 0 and oy <= 0 and ox + ow >= nw and oy + oh >= nh:  # a plain crop: nothing was added
+            self.pc.run("edit.undo", {})
+            return None
+        return ExpandPlan(old_size, (nw, nh), (ox, oy)), old_img
+
     def generative_expand(self, text: str, n: int = 3, plan: ExpandPlan | None = None, from_crop: bool = False,
                           progress: Progress = None) -> ActionResult:
         st = self._doc()
         if from_crop and abs(st.crop_angle or 0.0) > 1e-3:
             return ActionResult(False, ROTATED_MSG)
-        if plan is None or plan.new_size == plan.old_size:
-            return ActionResult(False, "Rien à étendre")
         if from_crop:
-            self.pc.cancel_crop()
-        self.pc.run("document.activate", {"document": st.index})
-        self._grow_canvas(plan)
+            # PhotoCraft does not report the pending frame: commit it (as Done would), then find
+            # where the old image landed by peeking at it through undo/redo.
+            got = self._commit_crop_plan(st)
+            if got is None:
+                return ActionResult(False, "Agrandissez le cadre au-delà de l'image")
+            if got == ROTATED_MSG:
+                return ActionResult(False, ROTATED_MSG)
+            plan, old_img = got
+        elif plan is None or plan.new_size == plan.old_size:
+            return ActionResult(False, "Rien à étendre")
+        else:
+            self.pc.run("document.activate", {"document": st.index})
+            old_img = self.pc.export_composite(st.index)
+            self._grow_canvas(plan)
         image = self.pc.export_composite(st.index)
         if image.size != plan.new_size:
             image = image.resize(plan.new_size)
         image = edge_extend(image, plan)
-        mask = Image.fromarray(expand_mask(plan, overlap=8))
+        # The sampler regenerates 48 px into the old image with a soft edge (a hard noise-mask edge
+        # leaves a visible line); the layer fades back to the original pixels well before that edge.
+        mask = Image.fromarray(expand_mask(plan, overlap=48)).filter(ImageFilter.GaussianBlur(8))
         make = self._inpaint(image, mask, prompts.expand_prompt(text), progress, "Extension générative…",
-                             grey_ref=False)
-        # Blend 40 px into the old image: there the generated pixels are only the VAE round trip of the
-        # original, so a long ramp hides the tone step at the old edge without losing detail.
-        ramp = Image.fromarray(expand_mask(plan, overlap=32)).filter(ImageFilter.GaussianBlur(12))
+                             ref_image=old_img)
+        ramp = Image.fromarray(expand_mask(plan, overlap=24)).filter(ImageFilter.GaussianBlur(8))
         layer_mask = Image.fromarray(np.maximum(np.asarray(ramp), expand_mask(plan, overlap=0)))
         s = VariationSession(self.pc, st.index, (0, 0), "Extension générative", layer_mask, make=make)
         s.images = self._variants(n, make, progress, "Extension")

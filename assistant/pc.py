@@ -15,7 +15,6 @@ import time
 import uuid
 from dataclasses import dataclass
 
-import numpy as np
 from PIL import Image
 
 BRIDGE_DIR = r"H:\AI\photocraft-bridge"
@@ -113,7 +112,7 @@ class PhotoCraft:
             active_layer=doc.get("activeLayer"), layer_ids=[l["id"] for l in doc.get("layers", [])],
             canvas_area=area, image_rect=image, foreground=_foreground_pid() == pid if pid else False,
             tool=ui.get("tool"), crop_rect=opts.get("crop_rect"), crop_angle=opts.get("crop_angle") or 0.0,
-            task_bar_rect=tb.get("rect"),
+            task_bar_rect=client_rect_to_screen(tb.get("rect"), client, ppp) if client else None,
         )
 
     def find_document(self, layer_id) -> int | None:
@@ -213,6 +212,18 @@ class PhotoCraft:
         self.run("layer.select", {"layer": layer_id})
         self.run("layer.layerMask.revealSelection", {"layer": layer_id})
 
+    def commit_crop(self, timeout: float = 15.0):
+        """Commit the Crop tool's pending frame (the options bar's Done = Enter) and wait for it."""
+        self.call("ui.key", {"key": "Enter"})
+        t0 = time.monotonic()
+        while time.monotonic() - t0 < timeout:
+            try:
+                self.run("document.inspect", {})  # refused while the crop is still pending
+                return
+            except RuntimeError:
+                time.sleep(0.2)
+        raise RuntimeError("Le recadrage n'a pas pu être validé")
+
     def cancel_crop(self):
         """Drop the Crop tool's pending frame (the options bar's Cancel = Escape)."""
         self.call("ui.key", {"key": "Escape"})
@@ -243,6 +254,14 @@ class DocState:
     crop_rect: list | None
     crop_angle: float
     task_bar_rect: list | None
+
+
+def client_rect_to_screen(rect, client, ppp: float = 1.0):
+    """PhotoCraft UI rects are in points from its client area; the bar is placed in screen pixels."""
+    if not rect:
+        return None
+    cx, cy = client[0], client[1]
+    return tuple(int(round(v * ppp)) + (cx if i % 2 == 0 else cy) for i, v in enumerate(rect))
 
 
 def _xywh_to_rect(b):

@@ -1,0 +1,68 @@
+<!doctype html>
+<html lang="fr">
+<head>
+<meta charset="utf-8">
+<link rel="stylesheet" href="style.css">
+</head>
+<body>
+<div id="bar" class="bar">
+  <div class="grip pywebview-drag-region" title="Déplacer">⠿</div>
+
+  <!-- idle: no selection -->
+  <div class="group" data-mode="idle">
+    <button data-act="select_subject"><svg viewBox="0 0 16 16"><circle cx="8" cy="5" r="2.6"/><path d="M3 14c.6-3 2.6-4.6 5-4.6s4.4 1.6 5 4.6"/></svg>Sélectionner le sujet</button>
+    <button data-act="remove_background"><svg viewBox="0 0 16 16"><rect x="2" y="2" width="12" height="12" rx="2" stroke-dasharray="2 2"/><circle cx="8" cy="7" r="2"/><path d="M5 13c.5-2 1.6-3 3-3s2.5 1 3 3"/></svg>Supprimer l'arrière-plan</button>
+    <button data-prompt="generate_image" data-placeholder="Décrivez l'image à générer…"><svg viewBox="0 0 16 16"><path d="M8 1.5l1.5 4 4 1.5-4 1.5L8 12.5l-1.5-4-4-1.5 4-1.5z"/></svg>Générer une image</button>
+  </div>
+
+  <!-- selection -->
+  <div class="group" data-mode="selection">
+    <button class="primary-ghost" data-prompt="generative_fill" data-placeholder="Ajoutez une consigne (facultatif)…"><svg viewBox="0 0 16 16"><path d="M8 1.5l1.5 4 4 1.5-4 1.5L8 12.5l-1.5-4-4-1.5 4-1.5z"/></svg>Remplissage génératif</button>
+    <button data-act="inverse">Inverser</button>
+    <button data-act="deselect">Désélectionner</button>
+    <button data-prompt="select_by_text" data-placeholder="Décrivez l'objet en anglais (ex. : sky)…">Sélection par texte</button>
+  </div>
+
+  <!-- prompt entry (fill / generate / text selection / expand) -->
+  <div class="group" data-mode="prompt expand result">
+    <span class="nav" data-only="result">
+      <button class="icon" data-act="prev">‹</button><span id="counter">1/3</span><button class="icon" data-act="next">›</button>
+    </span>
+    <span class="label" data-only="expand"><svg viewBox="0 0 16 16"><path d="M8 1.5l1.5 4 4 1.5-4 1.5L8 12.5l-1.5-4-4-1.5 4-1.5z"/></svg>Extension générative</span>
+    <input id="prompt" type="text" spellcheck="false" autocomplete="off">
+    <button class="primary" id="go">Générer</button>
+    <button class="icon" data-act="close" title="Fermer">✕</button>
+  </div>
+
+  <!-- busy -->
+  <div class="group" data-mode="busy">
+    <span id="busy-label">Génération…</span>
+    <div class="progress"><div id="progress-fill"></div></div>
+    <button data-act="cancel">Annuler</button>
+  </div>
+
+  <!-- message -->
+  <div class="group" data-mode="message"><span id="message"></span></div>
+
+  <button class="icon more" data-act="menu" title="Plus d'options">⋯</button>
+</div>
+
+<div id="menu" class="menu" hidden>
+  <div class="menu-title">Étendre la toile</div>
+  <div class="row">
+    <button data-expand="+25">+25 %</button><button data-expand="+50">+50 %</button>
+    <button data-expand="1:1">1:1</button><button data-expand="4:5">4:5</button>
+    <button data-expand="16:9">16:9</button><button data-expand="9:16">9:16</button>
+  </div>
+  <div class="menu-title">Variantes par génération</div>
+  <div class="row" id="variants">
+    <button data-n="1">1</button><button data-n="2">2</button><button data-n="3">3</button><button data-n="4">4</button>
+  </div>
+  <label class="check"><input type="checkbox" id="native"> Sujet / arrière-plan : outils PhotoCraft</label>
+  <label class="check"><input type="checkbox" id="pin"> Épingler la position</label>
+  <button class="menu-item" data-act="reset_position">Réinitialiser la position</button>
+  <button class="menu-item" data-act="hide">Masquer la barre</button>
+</div>
+<script src="app.js"></script>
+</body>
+</html>

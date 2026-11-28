@@ -48,7 +48,6 @@ def test_live_select_subject(env):
 
 def test_live_remove_background(env):
     pc, a, idx = env
-    lid = pc.state().active_layer
     assert a.remove_background().ok
     layers = pc.run("document.inspect", {"document": idx})["layers"]
     assert any(l["hasMask"] for l in layers)
@@ -95,3 +94,24 @@ def test_live_expand_16_9(env):
     st = pc.state()
     assert (st.width, st.height) == plan.new_size
     _snap(pc, idx, "expand_16_9.png")
+
+
+def test_live_expand_from_crop_frame(env):
+    pc, a, idx = env
+    import time
+    # show the frame, then drag its left handle outward (a drag that starts outside would turn it)
+    pc.call("ui.pointer", {"tool": "crop", "events": [{"kind": "down", "x": 512, "y": 512},
+                                                      {"kind": "up", "x": 512, "y": 512}]})
+    time.sleep(0.5)
+    pc.call("ui.pointer", {"tool": "crop", "events": [{"kind": "down", "x": 1, "y": 512},
+                                                      {"kind": "move", "x": -150, "y": 512},
+                                                      {"kind": "up", "x": -300, "y": 512}]})
+    time.sleep(1)
+    r = a.generative_expand("", n=1, from_crop=True)
+    assert r.ok, r.message_fr
+    # the frame now runs past the image's left edge: that strip must now hold generated pixels
+    import numpy as np
+    img = np.asarray(pc.export_composite(idx).convert("L"), dtype=np.float32)
+    strip = img[:, :40]
+    assert strip.std() > 3 and strip.mean() < 250   # not the flat white of an empty extension
+    _snap(pc, idx, "expand_from_crop.png")

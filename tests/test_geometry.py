@@ -116,3 +116,49 @@ def test_bar_position_selection_at_bottom_stays_inside_view():
 
 def test_bar_beside():
     assert bar_beside((300, 500, 700, 540), (400, 40)) == (708, 500)
+
+
+# ---- locate_offset (expand from a committed crop) ----------------------------
+from PIL import Image as _Image
+from assistant.geometry import locate_offset
+
+
+def _noise(w, h, seed=1):
+    rng = np.random.default_rng(seed)
+    return _Image.fromarray(rng.integers(0, 255, (h, w, 3), dtype=np.uint8))
+
+
+def test_locate_offset_added_on_left_and_top():
+    old = _noise(200, 150)
+    new = _Image.new("RGB", (300, 200), (255, 255, 255))
+    new.paste(old, (70, 30))
+    assert locate_offset(old, new) == (70, 30)
+
+
+def test_locate_offset_left_cut_right_added():
+    old = _noise(200, 150, seed=2)
+    new = _Image.new("RGB", (260, 150), (255, 255, 255))
+    new.paste(old, (-30, 0))     # 30 px cut on the left, 90 px added on the right
+    assert locate_offset(old, new) == (-30, 0)
+
+
+def test_locate_offset_on_a_smooth_photo_like_image():
+    y, x = np.mgrid[0:300, 0:400]
+    arr = np.stack([(x * 0.5 + y * 0.2) % 255, (y * 0.7) % 255, (x * y * 0.001) % 255], -1).astype(np.uint8)
+    old = _Image.fromarray(arr)
+    new = _Image.new("RGB", (520, 300), (255, 255, 255))
+    new.paste(old, (120, 0))
+    assert locate_offset(old, new) == (120, 0)
+
+
+def test_match_error_zero_on_exact_and_high_on_rotated():
+    from assistant.geometry import match_error
+    old = _noise(200, 150, seed=4)
+    new = _Image.new("RGB", (260, 150), (255, 255, 255))
+    new.paste(old, (60, 0))
+    assert match_error(old, new, (60, 0)) < 1
+    rot = old.rotate(180)
+    new2 = _Image.new("RGB", (260, 150), (255, 255, 255))
+    new2.paste(rot, (60, 0))
+    off = locate_offset(old, new2)
+    assert match_error(old, new2, off) > 20

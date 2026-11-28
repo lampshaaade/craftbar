@@ -119,3 +119,10 @@ def test_reconnects_before_call_when_idle(server, monkeypatch):
     now[0] += 26  # PhotoCraft drops connections idle for 30 s
     pc.call("ping")
     assert s.calls.count("auth") == 2
+
+
+def test_task_bar_rect_is_made_screen_relative():
+    from assistant.pc import client_rect_to_screen
+    # PhotoCraft reports the task bar in points from its window's client area
+    assert client_rect_to_screen([703, 963, 929, 999], (156, 157, 2076, 1180), ppp=1.0) == (859, 1120, 1085, 1156)
+    assert client_rect_to_screen(None, (0, 0, 10, 10), ppp=1.0) is None

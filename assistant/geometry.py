@@ -99,6 +99,61 @@ def expand_mask(plan: ExpandPlan, overlap: int = 8) -> np.ndarray:
     return m
 
 
+def _ssd_map(big: np.ndarray, patch: np.ndarray) -> np.ndarray:
+    """Sum of squared differences of `patch` at every valid top-left in `big` (FFT based)."""
+    H, W = big.shape
+    h, w = patch.shape
+    fh, fw = H + h, W + w
+    F = np.fft.rfft2
+    I = np.fft.irfft2
+    corr = I(F(big, (fh, fw)) * np.conj(F(patch, (fh, fw))), (fh, fw))[: H - h + 1, : W - w + 1]
+    sq = I(F(big ** 2, (fh, fw)) * np.conj(F(np.ones_like(patch), (fh, fw))), (fh, fw))[: H - h + 1, : W - w + 1]
+    return sq - 2 * corr + (patch ** 2).sum()
+
+
+def locate_offset(old, new) -> tuple[int, int]:
+    """Where the old image's top-left lands in `new` (after a crop that grew and/or cut the canvas).
+
+    A central patch of the old image (half its size, always kept by an expanding crop) is found in
+    the new canvas by SSD on reduced grey images, then refined at full resolution."""
+    g_old = np.asarray(old.convert("L"), dtype=np.float64)
+    g_new = np.asarray(new.convert("L"), dtype=np.float64)
+    oh, ow = g_old.shape
+    ph, pw = max(8, oh // 2), max(8, ow // 2)
+    py, px = (oh - ph) // 2, (ow - pw) // 2
+    mu = g_old[py: py + ph, px: px + pw].mean()  # centring keeps the FFT sums small and precise
+    g_old, g_new = g_old - mu, g_new - mu
+    k = max(1, int(np.ceil(max(g_new.shape) / 2048)))
+    small_new = g_new[: g_new.shape[0] // k * k, : g_new.shape[1] // k * k]
+    small_new = small_new.reshape(small_new.shape[0] // k, k, small_new.shape[1] // k, k).mean((1, 3))
+    patch = g_old[py: py + ph, px: px + pw]
+    sp = patch[: ph // k * k, : pw // k * k].reshape(ph // k, k, pw // k, k).mean((1, 3))
+    m = _ssd_map(small_new, sp)
+    y, x = np.unravel_index(np.argmin(m), m.shape)
+    best, best_err = None, None
+    for yy in range(max(0, y * k - 2 * k), min(g_new.shape[0] - ph, y * k + 2 * k) + 1):
+        for xx in range(max(0, x * k - 2 * k), min(g_new.shape[1] - pw, x * k + 2 * k) + 1):
+            err = ((g_new[yy: yy + ph, xx: xx + pw] - patch) ** 2).mean()
+            if best_err is None or err < best_err:
+                best, best_err = (xx, yy), err
+    return int(best[0] - px), int(best[1] - py)
+
+
+def match_error(old, new, offset) -> float:
+    """Mean absolute grey difference where the old image overlaps `new` at `offset` (0 = identical).
+    A turned crop frame resamples the image, so its error stays high wherever it is placed."""
+    g_old = np.asarray(old.convert("L"), dtype=np.float32)
+    g_new = np.asarray(new.convert("L"), dtype=np.float32)
+    ox, oy = offset
+    x0, y0 = max(0, ox), max(0, oy)
+    x1, y1 = min(g_new.shape[1], ox + g_old.shape[1]), min(g_new.shape[0], oy + g_old.shape[0])
+    if x1 <= x0 or y1 <= y0:
+        return 255.0
+    a = g_new[y0:y1, x0:x1]
+    b = g_old[y0 - oy:y1 - oy, x0 - ox:x1 - ox]
+    return float(np.abs(a - b).mean())
+
+
 def bar_position(view_rect, image_rect, doc_size, sel, bar_size, margin: int = 8) -> tuple[int, int]:
     """Screen position of the bar: under the selection (11 pt gap) or bottom-centre of the image."""
     vx0, vy0, vx1, vy1 = view_rect
