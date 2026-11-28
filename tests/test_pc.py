@@ -1,0 +1,109 @@
+import json
+import socket
+import threading
+
+import pytest
+
+from assistant.pc import PhotoCraft, PhotoCraftUnavailable, estimate_canvas_area, image_rect_from_view
+
+
+class FakeServer:
+    """Line-JSON server: answers auth, echoes engine.execute, errors on 'boom'."""
+
+    def __init__(self):
+        self.sock = socket.socket()
+        self.sock.bind(("127.0.0.1", 0))
+        self.sock.listen()
+        self.port = self.sock.getsockname()[1]
+        self.conns = []
+        self.calls = []
+        threading.Thread(target=self._accept, daemon=True).start()
+
+    def _accept(self):
+        while True:
+            try:
+                c, _ = self.sock.accept()
+            except OSError:
+                return
+            self.conns.append(c)
+            threading.Thread(target=self._serve, args=(c,), daemon=True).start()
+
+    def _serve(self, c):
+        rf = c.makefile("r", encoding="utf-8", newline="\n")
+        try:
+            for line in rf:
+                req = json.loads(line)
+                self.calls.append(req["method"])
+                if req["method"] == "boom":
+                    rep = {"id": req["id"], "ok": False, "error": "kaboom"}
+                else:
+                    rep = {"id": req["id"], "ok": True, "result": req.get("params")}
+                c.sendall((json.dumps(rep) + "\n").encode())
+        except (OSError, ValueError):
+            pass
+
+    def drop_all(self):
+        for c in self.conns:
+            c.shutdown(socket.SHUT_RDWR)
+            c.close()
+        self.conns.clear()
+
+
+@pytest.fixture
+def server(tmp_path):
+    s = FakeServer()
+    tok = tmp_path / "control.token"
+    tok.write_text("secret")
+    yield s, tok
+    s.sock.close()
+
+
+def test_auth_and_call(server):
+    s, tok = server
+    pc = PhotoCraft(port=s.port, token_file=str(tok))
+    assert pc.run("select.all", {"x": 1}) == {"command": "select.all", "params": {"x": 1}}
+    assert s.calls[:2] == ["auth", "engine.execute"]
+
+
+def test_error_reply_raises(server):
+    s, tok = server
+    pc = PhotoCraft(port=s.port, token_file=str(tok))
+    with pytest.raises(RuntimeError, match="kaboom"):
+        pc.call("boom")
+
+
+def test_client_reconnects_after_close(server):
+    s, tok = server
+    pc = PhotoCraft(port=s.port, token_file=str(tok))
+    pc.call("ping")
+    s.drop_all()
+    # first call after the drop may fail; the client must recover on its own
+    for _ in range(2):
+        try:
+            assert pc.call("ping", {"a": 1}) == {"a": 1}
+            break
+        except PhotoCraftUnavailable:
+            pass
+    else:
+        pytest.fail("never reconnected")
+    assert s.calls.count("auth") == 2
+
+
+def test_unreachable_raises_french_message(tmp_path):
+    tok = tmp_path / "t"
+    tok.write_text("x")
+    pc = PhotoCraft(port=1, token_file=str(tok))
+    with pytest.raises(PhotoCraftUnavailable, match="PhotoCraft"):
+        pc.call("ping")
+
+
+def test_estimate_canvas_area():
+    # client (100,50) size 1920x1000 -> inset left 48, top 88, right 320, bottom 28
+    assert estimate_canvas_area((100, 50, 2020, 1050)) == (148, 138, 1700, 1022)
+
+
+def test_image_rect_from_view():
+    area = (0, 0, 1000, 800)          # centre (500, 400)
+    view = {"center": [512, 512], "zoom": 0.5, "doc_size": [1024, 1024]}
+    # doc (0,0) -> 500 - 512*0.5 = 244 ; doc 1024 -> 500 + 256 = 756
+    assert image_rect_from_view(area, view, ppp=1.0) == (244, 144, 756, 656)
