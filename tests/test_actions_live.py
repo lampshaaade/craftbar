@@ -115,3 +115,15 @@ def test_live_expand_from_crop_frame(env):
     strip = img[:, :40]
     assert strip.std() > 3 and strip.mean() < 250   # not the flat white of an empty extension
     _snap(pc, idx, "expand_from_crop.png")
+
+
+def test_live_generate_background_behind_cutout(env):
+    pc, a, idx = env
+    assert a.remove_background().ok                       # the cat becomes a cut-out layer
+    subject = pc.state().active_layer
+    r = a.generate_background("a sunny beach with the sea behind", n=1)
+    assert r.ok, r.message_fr
+    layers = pc.run("document.inspect", {"document": idx})["layers"]   # top first
+    ids = [l["id"] for l in layers]
+    assert ids.index(r.session.layer_id) == ids.index(subject) + 1     # right below the subject
+    _snap(pc, idx, "background_beach.png")

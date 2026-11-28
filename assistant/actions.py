@@ -42,6 +42,7 @@ class VariationSession:
     index: int = 0
     layer_id: int | None = None
     doc: int | None = None
+    behind: int | None = None   # layer id the result must sit right below (generated background)
 
     @property
     def count(self):
@@ -56,7 +57,10 @@ class VariationSession:
         return doc
 
     def place_first(self):
-        self.layer_id = self.pc.place_layer(self._find_doc(), self.images[0], self.xy, self.name, self.mask)
+        self.layer_id = self.pc.place_layer(self._find_doc(), self.images[0], self.xy, self.name, self.mask,
+                                            above_layer=self.behind)
+        if self.behind is not None:  # copies land above the selected layer: one step down puts it behind
+            self.pc.run("layer.arrange.sendBackward", {"layer": self.layer_id})
         self.index = 0
 
     def show(self, i: int):
@@ -236,6 +240,28 @@ class Actions:
         s = VariationSession(self.pc, list(st.layer_ids), (x, y), text.strip() or "Remplissage génératif",
                              layer_mask, make=rebuild(text), rebuild=rebuild)
         return ActionResult(True, "", self._generate(s, n, progress, "Remplissage"))
+
+    def generate_background(self, text: str, n: int = 3, progress: Progress = None) -> ActionResult:
+        """A new background behind the active, cut-out layer (its transparency or mask defines the subject)."""
+        st = self._doc()
+        if not text.strip():
+            return ActionResult(False, "Décrivez l'arrière-plan à générer")
+        subject = self.pc.export_layer_rgba(st.index, st.active_layer)
+        alpha = subject.getchannel("A")
+        a = np.asarray(alpha)
+        if a.min() >= 250 or a.max() < 128:  # fully opaque (not cut out) or empty
+            return ActionResult(False, "Sélectionnez le calque détouré")
+        # generate everywhere but the subject's solid core, so the new background also runs
+        # under the semi-transparent edges (hair, fur) instead of leaving a halo
+        e = max(2, round(0.004 * max(subject.size)))
+        core = alpha.point(lambda v: 255 if v >= 250 else 0).filter(ImageFilter.MinFilter(2 * e + 1))
+        gen_mask = core.point(lambda v: 255 - v)
+        on_grey = Image.new("RGB", subject.size, GREY)
+        on_grey.paste(subject.convert("RGB"), mask=alpha)
+        rebuild = self._inpaint(on_grey, gen_mask, prompts.background_prompt)
+        s = VariationSession(self.pc, list(st.layer_ids), (0, 0), f"Arrière-plan : {text.strip()}", None,
+                             make=rebuild(text), rebuild=rebuild, behind=st.active_layer)
+        return ActionResult(True, "", self._generate(s, n, progress, "Arrière-plan"))
 
     # ---- expansion -------------------------------------------------------------------
     def _grow_canvas(self, plan: ExpandPlan):

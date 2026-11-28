@@ -408,3 +408,68 @@ def test_new_prompt_in_result_mode_is_used():
     enc = next(n for n in last.values() if n["class_type"] == "TextEncodeQwenImage21")
     assert "un phare" in enc["inputs"]["prompt"]
     assert r.session.count == 2
+
+
+# ---- generate background behind a cut-out subject ------------------------------------
+class SubjectPC(HistPC):
+    """Active layer 7 = a cut-out subject: an opaque disc on transparency, above layer 3."""
+
+    def __init__(self, opaque=False):
+        super().__init__(_state(width=200, height=100, active_layer=7, layer_ids=[7, 3]))
+        img = Image.new("RGBA", (200, 100), (0, 0, 0, 0 if not opaque else 255))
+        from PIL import ImageDraw
+        ImageDraw.Draw(img).ellipse((80, 20, 140, 90), fill=(200, 120, 40, 255))
+        self.layer_img = img
+
+    def export_layer_rgba(self, doc, layer_id):
+        self.calls.append(("export_layer_rgba", doc, layer_id))
+        return self.layer_img.copy()
+
+
+def _uploads(comfy):
+    ups = {}
+    comfy.upload = lambda img, name: ups.setdefault(name, img) and name
+    return ups
+
+
+def test_generate_background_refuses_a_layer_without_transparency():
+    pc = SubjectPC(opaque=True)
+    r = Actions(pc, FakeComfy()).generate_background("une plage", n=1)
+    assert not r.ok and r.message_fr == "Sélectionnez le calque détouré"
+    assert "place_layer" not in pc.names()
+
+
+def test_generate_background_needs_a_prompt():
+    pc = SubjectPC()
+    r = Actions(pc, FakeComfy()).generate_background("  ", n=1)
+    assert not r.ok and "arrière-plan" in r.message_fr
+
+
+def test_generate_background_masks_everything_but_the_subject_core():
+    pc = SubjectPC()
+    comfy = FakeComfy()
+    ups = _uploads(comfy)
+    Actions(pc, comfy).generate_background("une plage", n=1)
+    m = np.asarray(next(v for k, v in ups.items() if "_mask_" in k).resize((200, 100)))
+    assert m[5, 5] >= 200          # background: generated
+    assert m[55, 110] <= 50        # centre of the subject: kept
+    ref = next(v for k, v in ups.items() if "_ref_" in k).resize((200, 100)).convert("RGB")
+    assert ref.getpixel((5, 5)) == (128, 128, 128)       # background shown as the empty grey area
+    r, g, b = ref.getpixel((110, 55))
+    assert r > 150 and g < 160                            # the subject itself is visible
+
+
+def test_generate_background_layer_goes_right_behind_the_subject():
+    pc = SubjectPC()
+    r = Actions(pc, FakeComfy()).generate_background("une plage", n=2)
+    placed = [c for c in pc.calls if c[0] == "place_layer"][0]
+    assert placed[2] == (200, 100) and placed[3] == (0, 0)
+    assert placed[4] == "Arrière-plan : une plage"
+    assert placed[5] is None                               # full layer, no mask: it sits behind
+    assert placed[6] == 7                                  # placed above the subject…
+    new_id = r.session.layer_id
+    assert ("run", "layer.arrange.sendBackward", {"layer": new_id}) in pc.calls   # …then sent just below it
+    # switching variant keeps it behind: the new one is placed above the old one, which is below the subject
+    r.session.show(1)
+    last = [c for c in pc.calls if c[0] == "place_layer"][-1]
+    assert last[6] == new_id

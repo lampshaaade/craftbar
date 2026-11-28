@@ -69,3 +69,15 @@ def test_live_reveal_selection_as_mask_on_background(pc_doc):
     pc.reveal_selection_as_mask(idx, lid)
     layer = next(l for l in pc.run("document.inspect", {"document": idx})["layers"] if l["id"] == pc.state().active_layer)
     assert layer["hasMask"]
+
+
+def test_live_export_layer_rgba_keeps_the_mask_as_alpha(pc_doc):
+    pc, idx = pc_doc
+    lid = pc.state().active_layer
+    pc.run("select.rect", {"x": 100, "y": 100, "width": 200, "height": 200})
+    pc.reveal_selection_as_mask(idx, lid)
+    pc.run("select.deselect", {}) if pc.state().has_selection else None
+    lid = pc.state().active_layer
+    im = pc.export_layer_rgba(idx, lid)
+    assert im.mode == "RGBA" and im.size == (1024, 1024)
+    assert im.getpixel((200, 200))[3] >= 250 and im.getpixel((10, 10))[3] == 0   # masks round to 254

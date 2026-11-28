@@ -129,3 +129,11 @@ Les 3 variantes sont générées l'une après l'autre (graines différentes), et
 - 3 variantes par défaut (comme Photoshop). Le nombre est réglable dans le menu ⋯ (1 à 4).
 - BiRefNet pour Sujet et Arrière-plan, plutôt que les commandes internes `select.subject` et `layer.removeBackground` de PhotoCraft, dont la qualité est inconnue. Le menu ⋯ permettra de basculer sur la version PhotoCraft pour comparer.
 - ComfyUI tourne sans fenêtre. Ses journaux vont dans `H:\AI\logs\comfyui.log`.
+
+## Ajout du 28/11/2026 : Générer un arrière-plan (validé par l'utilisateur)
+
+- **Bouton** « Générer un arrière-plan » dans la barre sans sélection, comme dans Photoshop après « Supprimer l'arrière-plan ».
+- **Sujet** : le calque actif, qui doit avoir de la transparence ou un masque. Sinon, la barre affiche « Sélectionnez le calque détouré ».
+- **Consigne** : obligatoire (« Décrivez l'arrière-plan »). Texte envoyé au modèle : « Replace everything except the subject with this background: {texte}. Keep the subject exactly where it is, with the same size and pose. Match the lighting, perspective and colours, and add a natural contact shadow under the subject. »
+- **Génération** : Qwen 2.1 Turbo en mode remplissage, sur toute la toile. Le masque de génération couvre tout sauf le cœur du sujet (alpha érodé de max(2 px, 0,4 % du côté), seuil 250), pour que le fond se prolonge sous les contours semi-transparents. La référence et l'image de départ montrent le sujet sur un fond gris 128.
+- **Résultat** : un calque « Arrière-plan : {texte} » qui couvre la toile, placé juste sous le sujet. Le sujet et les autres calques ne sont pas modifiés. 3 variantes, flèches ‹ › et nouvelle consigne comme pour les autres actions.

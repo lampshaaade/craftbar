@@ -164,6 +164,22 @@ class PhotoCraft:
         dup = self.run("image.duplicate", {"mergedOnly": True, "name": "IA"})["document"]
         return self._load(self._export_temp(dup, doc), "RGB", crop)
 
+    def export_layer_rgba(self, doc: int, layer_id: int) -> Image.Image:
+        """One layer alone, canvas-sized, with its transparency and layer mask as alpha."""
+        self.run("document.activate", {"document": doc})
+        d = self.run("document.inspect", {"document": doc})
+        tmp = self.run("file.new", {"width": d["width"], "height": d["height"], "background": "transparent"})["document"]
+        self.run("layer.copyToDocument", {"document": tmp, "source": doc, "layers": [layer_id]})
+        self.run("document.activate", {"document": tmp})
+        path = self._export_temp(tmp, doc)
+        try:
+            with Image.open(path) as im:
+                out = im.convert("RGBA")
+                out.load()
+                return out
+        finally:
+            os.remove(path)
+
     def export_selection_mask(self, doc: int, crop=None) -> Image.Image:
         self.run("document.activate", {"document": doc})
         d = self.run("document.inspect", {"document": doc})

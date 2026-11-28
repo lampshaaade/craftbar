@@ -93,3 +93,12 @@ def test_live_each_workflow_runs(name):
     else:
         assert out[0].size[0] >= 512
         out[0].save(Path(r"H:\AI\outputs") / "live_fill_check.png")
+
+
+BG_TXT = ("Replace everything except the subject with this background: une plage. Keep the subject exactly "
+          "where it is, with the same size and pose. Match the lighting, perspective and colours, and add a "
+          "natural contact shadow under the subject.")
+
+
+def test_background_prompt():
+    assert prompts.background_prompt("  une plage ") == BG_TXT
