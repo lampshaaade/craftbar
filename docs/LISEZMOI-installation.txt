@@ -1,0 +1,61 @@
+IA LOCALE : PhotoCraft + ComfyUI + Qwen-Image 2.1 (installé le 28/11/2026)
+=========================================================================
+
+>>> UTILISATION NORMALE : double-cliquer "PhotoCraft IA.bat" <<<
+    PhotoCraft s'ouvre, l'IA démarre en arrière-plan (aucun navigateur),
+    et la Barre IA apparaît sur la toile quand PhotoCraft est au premier plan.
+
+BARRE IA (façon barre des tâches contextuelle de Photoshop)
+  Sans sélection :
+    - Sélectionner le sujet       -> vraie sélection autour du sujet principal
+    - Supprimer l'arrière-plan    -> masque de fusion sur le calque actif
+    - Générer une image           -> consigne -> nouveau calque "Image générée"
+  Avec une sélection :
+    - Remplissage génératif       -> consigne (facultative ; vide = effacer et reconstruire le fond)
+    - Inverser / Désélectionner
+    - Sélection par texte         -> décrire l'objet EN ANGLAIS ("sky", "person, car")
+  Outil Recadrage :
+    - Tirez une poignée du cadre au-delà de l'image : la barre se colle à côté de la barre
+      Recadrage de PhotoCraft -> "Extension générative" -> Générer.
+      ("Done" de PhotoCraft garde le recadrage normal.)
+      Attention : un cadre tourné est refusé (redressez-le d'abord).
+  Résultats :
+    - 3 variantes par défaut : flèches ‹ › pour passer de l'une à l'autre.
+    - Générer à nouveau : même consigne = variantes en plus ; nouvelle consigne = nouvelle génération.
+    - ✕ ferme le résultat (le calque reste). Tout arrive sur un NOUVEAU calque : Ctrl+Z annule.
+  Menu ⋯ :
+    - Étendre la toile : +25 %, +50 %, 1:1, 4:5, 16:9, 9:16 (extension générative sans recadrage)
+    - Variantes par génération (1 à 4), position épinglée/réinitialisée, masquer la barre,
+      outils PhotoCraft pour Sujet/Arrière-plan (pour comparer avec l'IA BiRefNet).
+  La barre se déplace par sa poignée ⠿ (elle reste alors où vous l'avez posée).
+
+TEMPS (RTX 3080 10 Go / 32 Go RAM)
+  Première génération après le démarrage : ~25 s (chargement du modèle), ensuite ~8 s par variante.
+  Sujet / arrière-plan : quelques secondes.
+
+STRUCTURE
+  H:\AI\PhotoCraft IA.bat   Lanceur tout-en-un (PhotoCraft + ComfyUI caché + Barre IA)
+  H:\AI\Assistant\          Code de la Barre IA (Python, venv .venv) — voir Assistant\README.md
+  H:\AI\ComfyUI\            ComfyUI portable v0.46 (Python embarqué, CUDA 13)
+  H:\AI\PhotoCraft\         PhotoCraft 0.23.1 portable (réglages dans PhotoCraftData)
+  H:\AI\models\             Modèles partagés (lus via ComfyUI\ComfyUI\extra_model_paths.yaml)
+     diffusion_models\    qwen_image_2.1_turbo_int8_convrot.safetensors  (7,3 Go)
+     text_encoders\       qwen3vl_8b_int8_convrot.safetensors           (9,4 Go)
+     vae\                 qwen_image_2.1_vae_bf16.safetensors
+     checkpoints\         sam3.1_multiplex_fp16.safetensors (sélection par texte)
+     background_removal\  birefnet.safetensors (sujet / arrière-plan)
+  H:\AI\workflows\          Workflows pour l'usage manuel dans ComfyUI (navigateur)
+  H:\AI\outputs\            Images enregistrées par ComfyUI
+  H:\AI\logs\               Journaux (comfyui.log, barre.log si BARRE_DEBUG=1)
+  H:\AI\photocraft-bridge\  Dossier d'échange + jeton (NE PAS partager control.token)
+
+USAGE MANUEL DANS COMFYUI (optionnel, avec le navigateur)
+  1. "1 - Lancer ComfyUI.bat"   -> ouvre http://127.0.0.1:8188
+  2. "2 - Lancer PhotoCraft (pont ComfyUI).bat"
+  3. Glisser un workflow de H:\AI\workflows, écrire la consigne dans une note PhotoCraft, Run.
+  (Ne pas lancer en même temps "PhotoCraft IA.bat" et "1 - Lancer ComfyUI.bat" : un seul ComfyUI.)
+
+EN CAS DE SOUCI
+  - La barre n'apparaît pas : PhotoCraft doit être au premier plan avec une image ouverte.
+  - "PhotoCraft n'est pas joignable" : fermer PhotoCraft et relancer "PhotoCraft IA.bat".
+  - "ComfyUI ne répond pas" : voir H:\AI\logs\comfyui.log.

@@ -332,7 +332,21 @@ class Api:
         self._app.hidden_by_user = True
 
 
+def ensure_console_streams(log_path):
+    """pythonw has no console (sys.stderr is None): send prints and tracebacks to a log file,
+    otherwise the first traceback.print_exc() raises and silently kills the poll thread."""
+    import sys
+    if sys.stderr is None or sys.stdout is None:
+        Path(log_path).parent.mkdir(parents=True, exist_ok=True)
+        stream = open(log_path, "a", encoding="utf-8", buffering=1)
+        if sys.stderr is None:
+            sys.stderr = stream
+        if sys.stdout is None:
+            sys.stdout = stream
+
+
 def main():
+    ensure_console_streams(Path("H:/AI/logs/barre.err"))
     if os.environ.get("BARRE_DEBUG"):
         logging.basicConfig(level=logging.DEBUG, filename=str(Path("H:/AI/logs/barre.log")))
     app = App()

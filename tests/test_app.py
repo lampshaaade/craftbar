@@ -95,3 +95,19 @@ def test_message_when_photocraft_in_front_but_channel_down(monkeypatch):
     monkeypatch.setattr(appmod, "photocraft_in_front", lambda: True)
     app.poll_once()
     assert pushed and pushed[-1]["mode"] == "message" and "PhotoCraft IA.bat" in pushed[-1]["message"]
+
+
+def test_pythonw_without_console_gets_a_log_file(monkeypatch, tmp_path):
+    """Under pythonw sys.stderr is None: traceback.print_exc() would raise and kill the poll thread."""
+    import sys
+    import assistant.app as appmod
+    monkeypatch.setattr(sys, "stderr", None)
+    monkeypatch.setattr(sys, "stdout", None)
+    appmod.ensure_console_streams(tmp_path / "barre.log")
+    import traceback
+    try:
+        raise ValueError("boom")
+    except ValueError:
+        traceback.print_exc()
+    sys.stderr.flush()
+    assert "boom" in (tmp_path / "barre.log").read_text(encoding="utf-8")
