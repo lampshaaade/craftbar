@@ -26,8 +26,11 @@ def env():
     comfy.ensure_running()
     idx = _open(pc, "live_act.png")
     yield pc, Actions(pc, comfy), idx
-    for i in reversed(range(len(pc.call("ui.inspect")["session"]["documents"]))):
-        pc.run("file.close", {"document": i, "save": False})
+    # Close ONLY the documents these tests opened (named live_*): never the user's own work.
+    docs = pc.call("ui.inspect")["session"]["documents"]
+    for d in sorted(docs, key=lambda d: -d["index"]):
+        if str(d.get("name", "")).startswith("live_"):
+            pc.run("file.close", {"document": d["index"], "save": False})
     for f in Path(BRIDGE_DIR).glob("live_*.png"):
         f.unlink()
 
