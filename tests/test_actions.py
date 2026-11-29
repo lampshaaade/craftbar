@@ -647,8 +647,8 @@ class RemoveComfy(FakeComfy):
         size = self.uploaded[load["inputs"]["image"]].size
         if "SAM3_Detect" in kinds:
             return [(self.sam.resize(size) if self.sam is not None else Image.new("L", size, 255)).convert("RGB")]
-        if "BarreIA_LamaInpaint" in kinds:
-            return [Image.new("RGB", size, (200, 180, 160))]
+        if "BarreIA_LamaInpaint" in kinds:   # a flat surface stays the same flat surface
+            return [self.uploaded[load["inputs"]["image"]].convert("RGB").copy()]
         return super().run(prompt, on_progress)
 
     uploaded = {}
@@ -716,3 +716,18 @@ def test_remove_object_takes_the_cast_shadow_and_refines_from_lama_for_more_vers
     last = comfy.prompts[-1]
     sig = next(n for n in last.values() if n["class_type"] == "ManualSigmas")["inputs"]["sigmas"]
     assert not sig.startswith("1.0")               # Qwen reworks the LaMa result, it does not start from scratch
+
+
+def test_remove_object_reports_numbered_steps():
+    pc = _remove_pc()
+    x, y, w, h = context_rect((300, 250, 701, 551), (1000, 800))
+    sam = Image.new("L", (w, h), 0)
+    ImageDraw.Draw(sam).ellipse((450 - x, 350 - y, 550 - x, 450 - y), fill=255)
+    labels = []
+    Actions(pc, RemoveComfy(sam)).remove_object(n=1, progress=lambda f, lab: labels.append((f, lab)))
+    steps = [lab.split(" · ")[0] for f, lab in labels if lab.startswith("Étape")]
+    assert steps[0] == "Étape 1/5" and steps[-1] == "Étape 5/5"
+    order = [int(s.split()[1].split("/")[0]) for s in steps]
+    assert order == sorted(order)                                    # never goes backwards
+    fr = [f for f, lab in labels if lab.startswith("Étape")]
+    assert fr == sorted(fr) and fr[0] == 0.0                         # the bar fills step by step

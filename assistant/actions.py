@@ -287,45 +287,67 @@ class Actions:
     # ---- object removal ------------------------------------------------------------------
     LAMA_MAX = 1024  # LaMa works best around this size; larger crops are reduced, then grain-matched
 
+    @staticmethod
+    def _steps(progress: Progress, total: int):
+        """step(i, label): 'Étape i/total · label', the bar filled to (i-1)/total (steps with no
+        percentage of their own still show where the work is)."""
+        def step(i, label):
+            if progress:
+                progress((i - 1) / total, f"Étape {i}/{total} · {label}")
+        return step
+
     def _remove_core(self, image: Image.Image, sel_full: np.ndarray, progress: Progress = None):
         """(result RGB array, erased pixels, 'objet' | 'sélection', scale used for LaMa) for one crop."""
         import json
 
-        from .remove import _grow, choose_erase, erase_mask, grain_match, prompt_points, shadow_region, tone_match
+        from .remove import (_grow, choose_erase, effect_region, erase_mask, grain_match, membrane_fill,
+                             prompt_points, surround_is_smooth, tone_match)
         w, h = image.size
+        step = self._steps(progress, 5)
         k = min(1.0, self.LAMA_MAX / max(w, h))
         size = (max(16, round(w * k)), max(16, round(h * k)))
         small = image.resize(size, Image.LANCZOS)
         sel = np.asarray(Image.fromarray((sel_full * 255).astype(np.uint8)).resize(size, Image.NEAREST)) > 127
         up = self._upload(small, "rm")
 
+        step(2, "Recherche de l'objet…")
         pos, neg = prompt_points(sel)
         candidates = []
         for negs in ([], neg):  # centre point alone first; with rim points only if needed
-            out = self._run("sam3_points", self._cb(progress, "Recherche de l'objet…"), IMAGE=up,
+            out = self._run("sam3_points", None, IMAGE=up,
                             POS=json.dumps(pos), NEG=json.dumps(negs))
             candidates.append(np.asarray(out.convert("L").resize(size)) > 127)
             if choose_erase(sel, candidates[-1:])[1] == "objet":
                 break
         erase_small, used = choose_erase(sel, candidates)
+        step(3, "Ombres, halos et reflets…")
         if used == "objet":
-            # the object alone leaves its cast shadow behind: a first fill of the whole selection shows
-            # what the surface looks like, the darker pixels next to the object are its shadow
+            # the object alone leaves what it casts behind (shadow, glow, flare, reflection): a first fill of
+            # the whole selection shows the bare surface; what differs from it, attached to the object, goes too
             obj = next(o for o in candidates if erase_mask(sel, o)[1] == "objet") & _grow(sel, 2)
-            first = self._run("lama_inpaint", self._cb(progress, "Analyse de l'ombre…"), IMAGE=up,
+            first = self._run("lama_inpaint", None, IMAGE=up,
                               MASK=self._upload(Image.fromarray((sel * 255).astype(np.uint8)), "rmsel"))
-            shadow = shadow_region(np.asarray(small), np.asarray(first.convert("RGB").resize(size)), sel, obj)
-            if shadow.any():
+            effects = effect_region(np.asarray(small), np.asarray(first.convert("RGB").resize(size)), sel, obj)
+            if effects.any():
                 d = max(6, round(0.15 * np.sqrt(obj.sum() / np.pi)))
-                erase_small = _grow(obj | shadow, d) & _grow(sel, d)
+                erase_small = _grow(obj | effects, d) & _grow(sel, d)
 
         mask_small = Image.fromarray((erase_small * 255).astype(np.uint8))
-        lama = self._run("lama_inpaint", self._cb(progress, "Effacement…"), IMAGE=up,
+        step(4, "Effacement…")
+        lama = self._run("lama_inpaint", None, IMAGE=up,
                          MASK=self._upload(mask_small, "rmmask"))
         filled = lama.convert("RGB").resize(image.size, Image.LANCZOS)
         erase = np.asarray(mask_small.resize(image.size, Image.BILINEAR)) > 127
-        result = np.where(erase[..., None], np.asarray(filled), np.asarray(image))
-        result = grain_match(tone_match(result, np.asarray(image), erase), np.asarray(image), erase)
+        step(5, "Raccord de teinte et grain…")
+        base = np.asarray(image)
+        result = np.where(erase[..., None], np.asarray(filled), base)
+        # plain surroundings (ceiling, wall): rebuild the smooth colour from the border, which removes the
+        # colour blob LaMa leaves in big holes; with structures around keep LaMa's colours, border-corrected
+        if surround_is_smooth(base, erase):  # LaMa's "detail" on a plain surface is mostly its stripes
+            finish = lambda r, o, m: membrane_fill(r, o, m, detail=0.2)  # noqa: E731
+        else:
+            finish = tone_match
+        result = grain_match(finish(result, base, erase), base, erase)
 
         return result, erase, used, k
 
@@ -336,6 +358,7 @@ class Actions:
         st = self._doc()
         if not st.has_selection or not st.selection_bounds:
             return ActionResult(False, "Faites d'abord une sélection grossière autour de l'objet")
+        self._steps(progress, 5)(1, "Lecture de l'image…")
         x, y, w, h = context_rect(st.selection_bounds, (st.width, st.height))
         crop = (x, y, w, h)
         image = self.pc.export_composite(st.index, crop=crop).convert("RGB")

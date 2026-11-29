@@ -47,7 +47,8 @@ def prompt_points(sel: np.ndarray, n_neg: int = 8):
     return pos, neg
 
 
-def erase_mask(sel: np.ndarray, obj: np.ndarray | None, min_frac: float = 0.03, max_frac: float = 0.85):
+def erase_mask(sel: np.ndarray, obj: np.ndarray | None, min_frac: float = 0.0015, max_frac: float = 0.85,
+               min_px: int = 64):
     """(pixels to erase, 'objet' | 'sélection'). The object SAM found, with a margin, when it is credible
     (a real part of the selection, not the surface around it); otherwise the whole selection."""
     area = max(int(sel.sum()), 1)
@@ -55,7 +56,9 @@ def erase_mask(sel: np.ndarray, obj: np.ndarray | None, min_frac: float = 0.03, 
         return sel.copy(), "sélection"
     o = obj & _grow(sel, 2)
     frac = o.sum() / area
-    if not (min_frac <= frac <= max_frac):
+    # a small lamp in a big selection drawn around its flare is a real object (its light effects are
+    # attached separately); below a few dozen pixels it is noise
+    if not (min_frac <= frac <= max_frac) or o.sum() < min_px:
         return sel.copy(), "sélection"
     r_eq = math.sqrt(o.sum() / math.pi)
     d = max(6, round(0.15 * r_eq))
@@ -145,3 +148,101 @@ def tone_match(filled: np.ndarray, orig: np.ndarray, mask: np.ndarray, ring: int
     out = np.clip(np.round(out), 0, 255).astype(np.uint8)
     out[~mask] = np.asarray(filled)[~mask]
     return out
+
+
+def effect_region(img: np.ndarray, fill: np.ndarray, sel: np.ndarray, obj: np.ndarray,
+                  strong: float = 0.08, weak: float = 0.06, glow_ratio: float = 1.15) -> np.ndarray:
+    """What the object casts on its surroundings, compared with the bare surface (`fill`, a first removal
+    of the whole selection):
+    - shadows: darker pixels close to the object (within ~0.6 of its radius);
+    - glows, flares, reflections: brighter pixels connected to the object, at any distance, only when the
+      object emits light (its immediate surroundings are clearly brighter than the bare surface).
+    Hysteresis for the brighter part: clear deviations start a region, faint ones (ray tips) extend it."""
+    from .matte import _components
+    lum = lambda a: np.asarray(a, dtype=np.float64)[..., :3] @ np.array([0.299, 0.587, 0.114])  # noqa: E731
+    L, base = lum(img), np.maximum(lum(fill), 1.0)
+    rel = (L - base) / base
+    r_eq = math.sqrt(max(obj.sum(), 1) / math.pi)
+    reach = max(8, round(0.6 * r_eq))
+    shadow = (rel < -0.12) & sel & ~obj & _grow(obj, reach)
+
+    ring = _grow(obj, max(3, round(0.3 * r_eq))) & ~obj & sel
+    emits = ring.any() and np.median(L[ring] / base[ring]) > glow_ratio
+    if not emits:
+        return shadow
+
+    cand = (rel > weak) & sel & ~obj
+    sure = (rel > strong) & sel & ~obj
+    h, w = cand.shape
+    f = max(1, int(np.ceil(max(h, w) / 400)))
+    hh, ww = h // f * f, w // f * f
+
+    def shrink(b):
+        return b[:hh, :ww].reshape(hh // f, f, ww // f, f).any((1, 3))
+
+    small, small_sure = shrink(cand), shrink(sure)
+    seed_small = shrink(_grow(obj, max(2, f)))
+    # thin diagonal rays touch only by corners: grow by 1 px so they stay connected to the object
+    lab, _ = _components(_grow(small, 1) | seed_small)
+    keep = np.unique(lab[seed_small & (lab > 0)])
+    attached_small = np.isin(lab, keep[keep > 0])
+    lab2, _ = _components(_grow(small, 1) & attached_small)
+    real = np.unique(lab2[small_sure & attached_small & (lab2 > 0)])
+    attached_small = np.isin(lab2, real[real > 0]) & small
+    glow = np.zeros((h, w), bool)
+    glow[:hh, :ww] = np.repeat(np.repeat(attached_small, f, 0), f, 1)
+    return shadow | (glow & cand)
+
+
+def membrane_fill(filled: np.ndarray, orig: np.ndarray, mask: np.ndarray, work: int = 160,
+                  detail: float = 1.0) -> np.ndarray:
+    """Keep the fill's detail (grain, small structures) but replace its smooth colour by a membrane
+    (harmonic) interpolation of the surrounding colours: a big LaMa hole often gets a colour blob in
+    its middle that a border-only correction cannot reach."""
+    if not mask.any():
+        return np.asarray(filled).copy()
+    ys, xs = np.nonzero(mask)
+    h, w = mask.shape
+    pad = max(8, int(0.15 * max(ys.max() - ys.min(), xs.max() - xs.min())))
+    y0, y1 = max(0, ys.min() - pad), min(h, ys.max() + pad + 1)
+    x0, x1 = max(0, xs.min() - pad), min(w, xs.max() + pad + 1)
+    rh, rw = y1 - y0, x1 - x0
+    s = float(min(1.0, work / max(rh, rw)))
+    sh, sw = max(4, round(rh * s)), max(4, round(rw * s))
+    o_reg = Image.fromarray(np.asarray(orig)[y0:y1, x0:x1])
+    f_reg = np.asarray(filled)[y0:y1, x0:x1].astype(np.float64)
+    m_reg = mask[y0:y1, x0:x1]
+    u = np.asarray(o_reg.resize((sw, sh), Image.LANCZOS), np.float64)
+    ms = np.asarray(Image.fromarray((m_reg * 255).astype(np.uint8)).resize((sw, sh), Image.BILINEAR)) > 40
+    ms[0, :] = ms[-1, :] = False
+    ms[:, 0] = ms[:, -1] = False
+    if ms.any():
+        u[ms] = u[~ms].mean(0)
+        for _ in range(6 * max(sh, sw)):  # Jacobi relaxation: the hole takes the smooth interpolation
+            avg = (np.roll(u, 1, 0) + np.roll(u, -1, 0) + np.roll(u, 1, 1) + np.roll(u, -1, 1)) / 4
+            u[ms] = avg[ms]
+    smooth_new = np.stack([np.asarray(Image.fromarray(u[..., c].astype(np.float32), "F").resize((rw, rh), Image.BICUBIC))
+                           for c in range(3)], -1)
+    sigma = float(max(1.5, 1.5 / s))
+    from .matte import box
+    rb = max(1, round(sigma))
+    f_low = box(box(box(f_reg, rb), rb), rb)  # three box passes ~ a gaussian of that size
+    new = smooth_new + detail * (f_reg - f_low)
+    out = np.asarray(filled).copy()
+    reg = out[y0:y1, x0:x1]
+    reg[m_reg] = np.clip(np.round(new[m_reg]), 0, 255).astype(np.uint8)
+    out[y0:y1, x0:x1] = reg
+    return out
+
+
+def surround_is_smooth(img: np.ndarray, mask: np.ndarray, max_edges: float = 0.02) -> bool:
+    """True when the area around the fill has almost no edges (plain ceiling, wall): there the membrane
+    fill is the best finish; with structures around (floor boards, a wall/floor line) it would blur them."""
+    from .matte import box
+    g = box(np.asarray(img, np.float64)[..., :3] @ np.array([0.299, 0.587, 0.114]), 1)
+    gx = np.abs(np.diff(g, axis=1, append=g[:, -1:]))
+    gy = np.abs(np.diff(g, axis=0, append=g[-1:]))
+    ring = _grow(mask, 20) & ~mask
+    if not ring.any():
+        return False
+    return float((np.hypot(gx, gy) > 4)[ring].mean()) < max_edges

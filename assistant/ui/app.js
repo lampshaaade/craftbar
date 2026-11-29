@@ -38,9 +38,16 @@ function fit() {
   api()?.resize(Math.ceil(w), Math.ceil(h));
 }
 
+let busySince = null;
+setInterval(() => {
+  if (busySince !== null) $("#elapsed").textContent = `${Math.floor((Date.now() - busySince) / 1000)} s`;
+}, 500);
+
 window.bar = {
   setState(s) {
     const prevBase = st.base;
+    if (s.mode === "busy" && busySince === null) { busySince = Date.now(); $("#elapsed").textContent = "0 s"; }
+    if (s.mode && s.mode !== "busy") busySince = null;
     Object.assign(st, s);
     if (s.mode) st.base = s.mode;
     // leaving a selection drops a pending fill / text-selection prompt

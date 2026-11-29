@@ -105,3 +105,109 @@ def test_tone_match_removes_a_tint_step_at_the_border_of_the_fill():
     assert np.abs(out[border].astype(float) - orig[border]).mean(0).max() < 1.5
     assert np.abs(out[150, 150].astype(float) - orig[150, 150]).max() < 4
     assert np.array_equal(out[~mask], np.clip(orig, 0, 255).astype(np.uint8)[~mask])
+
+
+def _lamp_scene():
+    """Flat ceiling 180, a small dark lamp, a bright glow around it and thin flare rays, plus an
+    unrelated dark object elsewhere in the selection."""
+    h, w = 400, 400
+    y, x = np.mgrid[0:h, 0:w]
+    cy, cx = 200, 200
+    r = np.hypot(y - cy, x - cx)
+    lum = np.full((h, w), 180.0)
+    lum += 70 * np.exp(-(r / 40) ** 2)                              # glow
+    ang = np.arctan2(y - cy, x - cx)
+    rays = (np.abs(np.sin(6 * ang)) < 0.04) & (r < 150)
+    lum[rays] += 40 * np.exp(-r[rays] / 120)                        # flare rays fading out
+    obj = r < 18
+    lum[obj] = 60                                                   # the lamp body
+    other = (np.abs(y - 340) < 12) & (np.abs(x - 330) < 30)
+    lum[other] = 70                                                 # an unrelated dark object
+    img = np.clip(np.stack([lum] * 3, -1), 0, 255).astype(np.uint8)
+    fill = np.full((h, w, 3), 180, np.uint8)
+    return img, fill, obj, other, rays
+
+
+def test_light_effects_attached_to_the_object_are_taken_with_it():
+    from assistant.remove import effect_region
+    img, fill, obj, other, rays = _lamp_scene()
+    sel = np.ones(obj.shape, bool)
+    e = effect_region(img, fill, sel, obj)
+    assert e[200, 235]                              # glow next to the lamp (brighter than the ceiling)
+    assert e[rays & (np.hypot(*np.mgrid[0:400, 0:400] - 200) > 60)].mean() > 0.6   # most of the rays
+    assert not e[other].any()                       # the unrelated object is kept
+    assert not e[obj].any()                         # the object itself is handled separately
+
+
+def test_effect_region_still_catches_cast_shadows():
+    from assistant.remove import effect_region
+    h, w = 300, 400
+    img = np.full((h, w, 3), 200, np.uint8)
+    obj = _ellipse((w, h), (160, 80, 240, 180))
+    shadow = _ellipse((w, h), (150, 170, 270, 210)) & ~obj
+    img[shadow] = 130
+    e = effect_region(img, np.full((h, w, 3), 200, np.uint8), np.ones((h, w), bool), obj)
+    assert e[190, 210]
+
+
+def test_a_small_lamp_in_a_big_selection_for_its_flare_is_still_the_object():
+    sel = _ellipse((1000, 800), (50, 50, 950, 750))          # big selection drawn around the rays
+    lamp = _ellipse((1000, 800), (480, 380, 520, 420))       # ~0.2 % of it
+    m, used = erase_mask(sel, lamp)
+    assert used == "objet"
+
+
+def test_bright_differences_are_ignored_when_the_object_does_not_emit_light():
+    """A cat is not a lamp: where the first fill is a bit off (lighter), nothing bright gets attached."""
+    from assistant.remove import effect_region
+    h, w = 300, 400
+    img = np.full((h, w, 3), 150, np.uint8)
+    obj = _ellipse((w, h), (170, 100, 230, 200))
+    img[obj] = 90
+    fill = np.full((h, w, 3), 150, np.uint8)
+    fill[:, 225:] = 120                         # the fill guessed darker on the right (touching the cat)
+    e = effect_region(img, fill, np.ones((h, w), bool), obj)
+    assert not e[150, 300]
+
+
+def test_membrane_removes_a_colour_blob_in_the_middle_of_a_big_fill():
+    from assistant.remove import membrane_fill
+    rng = np.random.default_rng(3)
+    y, x = np.mgrid[0:400, 0:400]
+    orig = np.stack([170 + 0.08 * x, 140 + 0.05 * y, 120 + 0 * x], -1) + rng.normal(0, 1.5, (400, 400, 3))
+    mask = _ellipse((400, 400), (80, 80, 320, 320))
+    filled = orig.copy()
+    blob = np.exp(-((x - 200) ** 2 + (y - 200) ** 2) / (2 * 50 ** 2))
+    filled += (blob[..., None] * np.array([-15.0, 0.0, 12.0])) * mask[..., None]   # a bluish blob (LaMa)
+    o8, f8 = (np.clip(a, 0, 255).astype(np.uint8) for a in (orig, filled))
+    out = membrane_fill(f8, o8, mask)
+    assert np.abs(out[200, 200].astype(float) - orig[200, 200]).max() < 5         # blob gone
+    assert abs(out[mask].astype(float).std(0).mean() - o8[mask].astype(float).std(0).mean()) < 4   # detail kept
+    assert np.array_equal(out[~mask], o8[~mask])
+
+
+def test_smooth_surroundings_are_told_apart_from_structured_ones():
+    from assistant.remove import surround_is_smooth
+    rng = np.random.default_rng(4)
+    y, x = np.mgrid[0:300, 0:300]
+    ceiling = np.stack([170 + 0.05 * x] * 3, -1) + rng.normal(0, 1.2, (300, 300, 3))
+    floor = ceiling.copy()
+    floor[(y // 20) % 2 == 0] -= 30                          # parquet boards: lots of edges
+    mask = _ellipse((300, 300), (100, 100, 200, 200))
+    as8 = lambda a: np.clip(a, 0, 255).astype(np.uint8)       # noqa: E731
+    assert surround_is_smooth(as8(ceiling), mask)
+    assert not surround_is_smooth(as8(floor), mask)
+
+
+def test_membrane_can_drop_the_fill_detail_on_plain_surfaces():
+    from assistant.remove import membrane_fill
+    y, x = np.mgrid[0:300, 0:300]
+    orig = np.stack([160 + 0.05 * x] * 3, -1)
+    mask = _ellipse((300, 300), (80, 80, 220, 220))
+    filled = orig.copy()
+    filled[mask] += (10 * np.sin(x / 2.0))[mask][:, None]       # LaMa's vertical stripes
+    o8, f8 = (np.clip(a, 0, 255).astype(np.uint8) for a in (orig, filled))
+    kept = membrane_fill(f8, o8, mask, detail=1.0)
+    dropped = membrane_fill(f8, o8, mask, detail=0.2)
+    stripes = lambda out: (out[mask].astype(float) - orig[mask]).std()   # noqa: E731  (left after the fill)
+    assert stripes(kept) > 3 * stripes(dropped)

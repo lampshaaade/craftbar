@@ -26,7 +26,14 @@ input[type=text] { width: 330px; height: 30px; padding: 0 10px; border: 1px soli
   background: #1f1f1f; color: var(--text); font: inherit; outline: none; }
 input[type=text]:focus { border-color: var(--blue); }
 .progress { width: 260px; height: 4px; border-radius: 2px; background: #444; overflow: hidden; margin: 0 8px; }
-#progress-fill { height: 100%; width: 0; background: var(--blue); transition: width .2s; }
+.progress { position: relative; }
+#progress-fill { height: 100%; width: 0; background: var(--blue); transition: width .3s; }
+/* a light sweeping over the bar: the work is alive even during steps without a percentage */
+.progress::after { content: ""; position: absolute; inset: 0; width: 40%;
+  background: linear-gradient(90deg, transparent, rgba(255,255,255,.35), transparent);
+  animation: sweep 1.4s linear infinite; }
+@keyframes sweep { from { transform: translateX(-100%); } to { transform: translateX(250%); } }
+#elapsed { min-width: 38px; color: var(--muted); font-variant-numeric: tabular-nums; text-align: right; }
 #busy-label, #message { padding: 0 8px; white-space: nowrap; }
 .error #message { color: #ff8a80; }
 .menu { position: absolute; right: 4px; top: 48px; width: 300px; padding: 8px; background: var(--bg);
