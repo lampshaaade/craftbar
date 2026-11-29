@@ -90,3 +90,18 @@ def test_shadow_next_to_the_object_is_found_but_distant_dark_things_are_not():
     s = shadow_region(img, fill, sel, obj)
     assert s[190, 210] and not s[30, 40]
     assert not s[100, 200]                             # the object itself is not "shadow"
+
+
+def test_tone_match_removes_a_tint_step_at_the_border_of_the_fill():
+    from assistant.remove import tone_match
+    rng = np.random.default_rng(1)
+    y, x = np.mgrid[0:300, 0:300]
+    orig = np.stack([150 + 0.1 * x, 120 + 0.05 * y, 100 + 0 * x], -1) + rng.normal(0, 1, (300, 300, 3))
+    mask = _ellipse((300, 300), (90, 90, 210, 210))
+    filled = orig.copy()
+    filled[mask] += np.array([6.0, -4.0, 3.0])           # the fill came out slightly off in tone
+    out = tone_match(np.clip(filled, 0, 255).astype(np.uint8), np.clip(orig, 0, 255).astype(np.uint8), mask)
+    border = mask & ~(_ellipse((300, 300), (100, 100, 200, 200)))
+    assert np.abs(out[border].astype(float) - orig[border]).mean(0).max() < 1.5
+    assert np.abs(out[150, 150].astype(float) - orig[150, 150]).max() < 4
+    assert np.array_equal(out[~mask], np.clip(orig, 0, 255).astype(np.uint8)[~mask])

@@ -291,7 +291,7 @@ class Actions:
         """(result RGB array, erased pixels, 'objet' | 'sélection', scale used for LaMa) for one crop."""
         import json
 
-        from .remove import _grow, choose_erase, erase_mask, grain_match, prompt_points, shadow_region
+        from .remove import _grow, choose_erase, erase_mask, grain_match, prompt_points, shadow_region, tone_match
         w, h = image.size
         k = min(1.0, self.LAMA_MAX / max(w, h))
         size = (max(16, round(w * k)), max(16, round(h * k)))
@@ -325,7 +325,7 @@ class Actions:
         filled = lama.convert("RGB").resize(image.size, Image.LANCZOS)
         erase = np.asarray(mask_small.resize(image.size, Image.BILINEAR)) > 127
         result = np.where(erase[..., None], np.asarray(filled), np.asarray(image))
-        result = grain_match(result, np.asarray(image), erase)
+        result = grain_match(tone_match(result, np.asarray(image), erase), np.asarray(image), erase)
 
         return result, erase, used, k
 
@@ -347,9 +347,19 @@ class Actions:
 
         # More versions: Qwen reworks the LaMa result (light partial denoise) instead of filling from an
         # empty area, which tends to paint a ghost of the object's silhouette
+        from .remove import grain_match, tone_match
         cleaned = Image.fromarray(result)
-        rebuild = self._inpaint(cleaned, Image.fromarray((erase * 255).astype(np.uint8)), prompts.fill_prompt,
-                                ref_image=cleaned, workflow="qwen_refine", SIGMAS=self._refine_sigmas(0.55))
+        raw = self._inpaint(cleaned, Image.fromarray((erase * 255).astype(np.uint8)), prompts.fill_prompt,
+                            ref_image=cleaned, workflow="qwen_refine", SIGMAS=self._refine_sigmas(0.55))
+        base = np.asarray(image)
+
+        def rebuild(text):  # each Qwen version gets the same seam treatment as the LaMa result
+            mk = raw(text)
+
+            def make(seed, on_progress=None):
+                arr = np.where(erase[..., None], np.asarray(mk(seed, on_progress).convert("RGB")), base)
+                return Image.fromarray(grain_match(tone_match(arr, base, erase), base, erase))
+            return make
         s = VariationSession(self.pc, list(st.layer_ids), (x, y), "Objet supprimé", soft,
                              make=rebuild(""), rebuild=rebuild)
         s.images = [Image.fromarray(result)]

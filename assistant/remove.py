@@ -113,3 +113,35 @@ def shadow_region(img: np.ndarray, fill: np.ndarray, sel: np.ndarray, obj: np.nd
     darker = lum(img) < ratio * np.maximum(lum(fill), 1.0)
     reach = max(8, round(0.6 * math.sqrt(obj.sum() / math.pi)))
     return darker & sel & ~obj & _grow(obj, reach)
+
+
+def tone_match(filled: np.ndarray, orig: np.ndarray, mask: np.ndarray, ring: int = 12) -> np.ndarray:
+    """Remove a low-frequency tint step between a fill and its surroundings: the colour difference
+    measured in a ring just outside the mask is diffused smoothly inside it (a cheap seamless clone)."""
+    if not mask.any():
+        return np.asarray(filled).copy()
+    f, o = np.asarray(filled, np.float64), np.asarray(orig, np.float64)
+    near = _grow(mask, ring) & ~mask
+    if near.sum() < 20:
+        return np.asarray(filled).copy()
+    # the fill continues past the mask in the crop it came from? no: estimate what the fill would be in
+    # the ring from the fill's own edge, by blurring the fill outwards
+    span = max(8, int(np.sqrt(mask.sum() / np.pi)))
+    w_in = mask.astype(np.float64)
+    from .matte import box
+    f_ext = box(f * w_in[..., None], ring) / np.maximum(box(w_in, ring), 1e-6)[..., None]
+    diff = np.where(near[..., None], o - f_ext, 0.0)
+    w = near.astype(np.float64)
+    corr = box(diff, span) / np.maximum(box(w, span), 1e-6)[..., None]
+    for _ in range(3):  # widen where the ring is far (centre of big masks)
+        hole = box(w, span) < 1e-4
+        if not hole.any():
+            break
+        span *= 2
+        c2 = box(diff, span) / np.maximum(box(w, span), 1e-6)[..., None]
+        corr[hole] = c2[hole]
+    out = f.copy()
+    out[mask] += corr[mask]
+    out = np.clip(np.round(out), 0, 255).astype(np.uint8)
+    out[~mask] = np.asarray(filled)[~mask]
+    return out

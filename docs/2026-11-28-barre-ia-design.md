@@ -171,3 +171,12 @@ Les 3 variantes sont générées l'une après l'autre (graines différentes), et
   - HR 2048 seul est le meilleur : moustaches fines et nettes au lieu d'amas remplis de fond, pattes propres.
   - HR + ViTMatte adoucit la fourrure, mais estompe les moustaches et inclut l'ombre sous les pattes.
   - Le mode par défaut est donc **HR seul** ; ViTMatte devient l'option « Affiner les cheveux » du menu ⋯ (écart par rapport à la demande « les deux enchaînés », expliqué à l'utilisateur).
+
+## Ajout du 29/11/2026 : Supprimer l'objet (validé dans son principe, à valider sur le cas réel)
+
+- **Bouton** « Supprimer l'objet » en mode sélection : la sélection grossière est faite à la main.
+- **Détection de l'objet** : SAM 3.1 avec des points, le centre de la sélection en positif. Une boîte englobante choisissait le plafond autour du haut-parleur. On essaie d'abord le point central seul, puis le centre et 8 points de pourtour en négatif. Le résultat n'est retenu que s'il couvre entre 3 et 85 % de la sélection ; sinon c'est toute la sélection qui est effacée.
+- **Ombre portée** : un premier LaMa sur toute la sélection donne le fond sans objet. Les pixels à moins de 0,88 fois cette luminance, proches de l'objet, sont rattachés à son ombre.
+- **Effacement** : LaMa (nœud maison `BarreIA_LamaInpaint`, big-lama), recadrage de contexte réduit à 1024 px au maximum, raccord de teinte (diffusion de l'écart mesuré autour), grain recalé sur les environs, puis calque masqué « Objet supprimé ».
+- **Autres versions** : Qwen retravaille le résultat LaMa par img2img à 55 %, avec le même traitement des bords. Partir d'une zone grise produisait des silhouettes fantômes.
+- **Mesure de référence** (`tools/bench_remove.py`) : intérieurs générés, objets collés avec leur ombre, erreur mesurée contre l'image propre. Sur 4 cas, l'outil fait mieux que LaMa sur toute la sélection.
