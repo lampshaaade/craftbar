@@ -122,7 +122,7 @@ class Actions:
     def _subject_mask(self, st, progress, with_image: bool = False):
         """BiRefNet HR-matting at 2048 px (true soft alpha: whiskers, fur), optionally refined by ViTMatte,
         re-fitted to very large images, with stray specks removed and pinholes filled."""
-        from .matte import clean_islands, refine_alpha
+        from .matte import clean_islands, colour_alpha, refine_alpha
         img = self.pc.export_composite(st.index)
         wf = "matte_hr_vitmatte" if self.hair_refine else "matte_hr"
         out = self._run(wf, self._cb(progress, "Analyse du sujet…"), IMAGE=self._upload(img, "src"))
@@ -130,8 +130,11 @@ class Actions:
         if raw.max() < 128:
             return (None, img) if with_image else None
         if progress:
-            progress(0.95, "Affinage du contour…")
-        m = Image.fromarray(clean_islands(refine_alpha(np.asarray(img), raw, model_size=2048)))
+            progress(0.9, "Affinage des cheveux et du contour…")
+        rgb = np.asarray(img.convert("RGB"))
+        # on a plain background the colours themselves correct the model's soft edge (smoke between
+        # hairs, blurred strands); then specks out, pinholes in solid parts filled
+        m = Image.fromarray(clean_islands(colour_alpha(rgb, refine_alpha(rgb, raw, model_size=2048))))
         return (m, img) if with_image else m
 
     @staticmethod

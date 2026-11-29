@@ -82,31 +82,52 @@ def _components(binary: np.ndarray) -> tuple[np.ndarray, list[int]]:
     return lab, sizes
 
 
-def clean_islands(mask: np.ndarray, keep_frac: float = 0.05, hole_frac: float = 0.01) -> np.ndarray:
-    """Drop separate specks smaller than keep_frac of the biggest part, fill enclosed holes smaller than
-    hole_frac of the image. Works on a reduced copy (labels only), applied at full resolution."""
+def clean_islands(mask: np.ndarray, keep_frac: float = 0.05, hole_frac: float = 0.01,
+                  link: int = 16, solid: float = 235) -> np.ndarray:
+    """Drop separate specks smaller than keep_frac of the biggest part, fill enclosed pinholes smaller
+    than hole_frac of the image. Works on a reduced copy (labels only), applied at full resolution.
+    Hair-safe: parts are linked through faint alpha (a curl hanging on faint strands is hair, not a
+    speck), and only holes ringed by solid subject are filled (a gap seen through curls is background)."""
     m = np.asarray(mask)
     h, w = m.shape
     f = max(1, int(np.ceil(max(h, w) / 400)))
-    small_fg = m[: h // f * f, : w // f * f].reshape(h // f, f, w // f, f).max((1, 3)) >= 128
-    small_bg = m[: h // f * f, : w // f * f].reshape(h // f, f, w // f, f).min((1, 3)) < 128
+    hh, ww = h // f * f, w // f * f
+    blocks = m[:hh, :ww].reshape(hh // f, f, ww // f, f)
+    small_any = blocks.max((1, 3)) >= link
+    small_bg = blocks.min((1, 3)) < 128
+    small_mean = blocks.mean((1, 3))
 
     def up(b):
         big = np.repeat(np.repeat(b, f, 0), f, 1)
         out = np.zeros((h, w), bool)
-        out[: big.shape[0], : big.shape[1]] = big
+        out[:hh, :ww] = big
         return out
 
     out = m.copy()
-    lab, sizes = _components(small_fg)
+    lab, sizes = _components(small_any)
     if sizes:
         biggest = max(sizes)
         drop = np.isin(lab, [i + 1 for i, s in enumerate(sizes) if s < keep_frac * biggest])
-        out[up(drop)] = 0
+        out[up(drop)] = 0   # blocks of a dropped part only hold that part (others are < link away)
     lab, sizes = _components(small_bg)
     border = set(np.unique(np.concatenate([lab[0], lab[-1], lab[:, 0], lab[:, -1]]))) - {0}
     limit = hole_frac * small_bg.size
-    holes = np.isin(lab, [i + 1 for i, s in enumerate(sizes) if s < limit and (i + 1) not in border])
+    fill_ids = []
+    for i, size in enumerate(sizes):
+        n = i + 1
+        if size >= limit or n in border:
+            continue
+        hole = lab == n
+        ys, xs = np.nonzero(hole)
+        y0, y1, x0, x1 = max(0, ys.min() - 1), ys.max() + 2, max(0, xs.min() - 1), xs.max() + 2
+        sub = hole[y0:y1, x0:x1]
+        grown = sub.copy()
+        grown[1:] |= sub[:-1]; grown[:-1] |= sub[1:]
+        grown[:, 1:] |= sub[:, :-1]; grown[:, :-1] |= sub[:, 1:]
+        ring = grown & ~sub
+        if ring.any() and small_mean[y0:y1, x0:x1][ring].mean() >= solid:
+            fill_ids.append(n)
+    holes = np.isin(lab, fill_ids)
     fill = up(holes) & (m < 128)
     out[fill] = 255
     return out
@@ -116,6 +137,64 @@ def _normalised_mean(img, weight, r):
     num = box(img * weight[..., None], r)
     den = box(weight, r)
     return num / np.maximum(den, 1e-6)[..., None], den
+
+
+def _local_mean(I, weight, r, widen=(4, 16)):
+    """Weighted local mean of I, widened where no weighted pixel was close enough."""
+    M, den = _normalised_mean(I, weight, r)
+    for k in widen:
+        missing = den < 1e-3
+        if not missing.any():
+            break
+        M2, den2 = _normalised_mean(I, weight, k * r)
+        M[missing], den[missing] = M2[missing], den2[missing]
+    return M, den
+
+
+def colour_alpha(img: np.ndarray, alpha: np.ndarray, min_contrast: float = 35.0, max_noise: float = 6.0) -> np.ndarray:
+    """On a plain background (studio wall, sky), the colour says how much of a pixel is subject:
+    I = a·F + (1-a)·B, so a is the position of I between the local background colour B and the local
+    subject colour F. In the soft band of the model's alpha this replaces the model's guess: the smoke
+    the model leaves between hairs goes, faint strands it blurred come back. Busy backgrounds or
+    subject colours too close to the background keep the model's alpha."""
+    I = np.asarray(img, dtype=np.float64)[..., :3]
+    a = np.asarray(alpha, dtype=np.float64) / 255.0
+    h, w = a.shape
+    # local colours change slowly: computed on a reduced grid (block means), only the final
+    # per-pixel position between them is computed at full resolution
+    f = max(1, int(np.ceil(max(h, w) / 700)))
+    hh, ww = -(-h // f) * f, -(-w // f) * f
+
+    def shrink(x):
+        x = np.pad(x, [(0, hh - h), (0, ww - w)] + [(0, 0)] * (x.ndim - 2), mode="edge")
+        return x.reshape(hh // f, f, ww // f, f, *x.shape[2:]).mean((1, 3))
+
+    def grow(x):
+        return np.repeat(np.repeat(x, f, 0), f, 1)[:h, :w]
+
+    Is, As = shrink(I), shrink(a)
+    r = max(8, round(0.015 * max(Is.shape[:2])))
+    bg = (As < 0.03).astype(np.float64)
+    B, bden = _local_mean(Is, bg, r)
+    lum = Is @ GREY_W
+    m1, _ = _local_mean(lum[..., None], bg, r)
+    m2, _ = _local_mean((lum ** 2)[..., None], bg, r)
+    noise = grow(np.sqrt(np.maximum(m2[..., 0] - m1[..., 0] ** 2, 0)))
+    F, fden = _local_mean(Is, (As > 0.95).astype(np.float64), r, widen=(4, 16, 64))
+    B, F, bden, fden = grow(B), grow(F), grow(bden), grow(fden)
+    d = F - B
+    n2 = (d * d).sum(-1)
+    ac = np.clip(((I - B) * d).sum(-1) / np.maximum(n2, 1e-6), 0, 1)
+    ac = np.where(ac < 0.04, 0.0, ac)
+    trust = (np.clip((max_noise * 2 - noise) / max_noise, 0, 1)
+             * np.clip((np.sqrt(n2) - min_contrast) / min_contrast, 0, 1)
+             * (bden > 1e-3) * (fden > 1e-3))
+    band = (a > 0.01) & (a < 0.97)
+    # fade the correction out towards the model's solid part: no visible line where it stops (dense
+    # blond hair has near-white highlights, so the colour cannot judge solid areas)
+    trust = trust * np.clip((0.97 - a) / 0.15, 0, 1)
+    out = np.where(band, trust * ac + (1 - trust) * a, a)
+    return np.clip(np.round(out * 255), 0, 255).astype(np.uint8)
 
 
 def decontaminate(img: np.ndarray, alpha: np.ndarray) -> np.ndarray:
