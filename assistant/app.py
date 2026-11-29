@@ -64,11 +64,14 @@ class App:
         self.state = None
         self.pushed = None
         self.message_until = 0.0
+        self.pushed_at = 0.0
+        self._js_lock = threading.Lock()  # one message at a time, delivered in the order sent
 
     # ---- window helpers ------------------------------------------------------
     def js(self, payload: dict):
         if self.window:
-            self.window.evaluate_js(f"window.bar && bar.setState({json.dumps(payload)})")
+            with self._js_lock:
+                self.window.evaluate_js(f"window.bar && bar.setState({json.dumps(payload)})")
 
     def _hwnd(self):
         if not self.hwnd and self.window:
@@ -164,13 +167,19 @@ class App:
         payload = {"mode": mode}
         if result:
             payload.update(index=session.index, count=session.count)
-        if payload != self.pushed:
+        # re-sent every 2 s as well, so a display that missed a message always recovers
+        if payload != self.pushed or time.time() - self.pushed_at > 2.0:
             self.pushed = payload
+            self.pushed_at = time.time()
             self.js(payload)
 
     # ---- running actions ------------------------------------------------------
     def _progress(self, frac, label):
-        self.js({"mode": "busy", "progress": frac, "label": label})
+        if not self.busy:  # a late progress message would leave the bar stuck on "busy"
+            return
+        payload = {"mode": "busy", "progress": frac, "label": label}
+        self.pushed = payload  # the display now shows this: the next tick must push the real state
+        self.js(payload)
 
     def _message(self, text, error=False):
         self.message_until = time.time() + 3.5

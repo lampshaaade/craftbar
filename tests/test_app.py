@@ -111,3 +111,47 @@ def test_pythonw_without_console_gets_a_log_file(monkeypatch, tmp_path):
         traceback.print_exc()
     sys.stderr.flush()
     assert "boom" in (tmp_path / "barre.log").read_text(encoding="utf-8")
+
+
+def test_late_progress_after_the_action_ended_is_ignored():
+    """A progress message delivered after the end would leave the bar stuck on 'busy 3/3'."""
+    app = App()
+    sent = []
+    app.js = sent.append
+    app.busy = False
+    app._progress(1.0, "Arrière-plan 3/3")
+    assert sent == []
+
+
+def test_bar_state_is_resent_periodically_so_a_stale_display_recovers(monkeypatch):
+    import assistant.app as appmod
+    app = App()
+    sent = []
+    app.js = sent.append
+    s = Session()
+    app.session = s
+    app.poll_pc = _poll(lambda: _st([1, 2]))
+    now = [1000.0]
+    monkeypatch.setattr(appmod.time, "time", lambda: now[0])
+    app.tick()
+    app.tick()
+    assert len([p for p in sent if p.get("mode") == "result"]) == 1     # not re-sent at every tick…
+    now[0] += 2.5
+    app.tick()
+    assert len([p for p in sent if p.get("mode") == "result"]) == 2     # …but re-sent after 2 s
+
+
+def test_any_message_sent_marks_the_display_as_changed():
+    """A busy/progress message replaces what the bar shows: the next tick must push the real state."""
+    app = App()
+    sent = []
+    app.js = sent.append
+    app.session = Session()
+    app.poll_pc = _poll(lambda: _st([1, 2]))
+    app.tick()
+    app.busy = True
+    app._progress(1.0, "Arrière-plan 3/3")
+    app.busy = False
+    app.busy_until = 0
+    app.tick()
+    assert sent[-1].get("mode") == "result"
