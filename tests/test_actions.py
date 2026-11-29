@@ -111,12 +111,35 @@ def test_select_subject_makes_selection():
     assert r.ok and "mask_to_selection" in pc.names()
 
 
-def test_remove_background_masks_active_layer():
-    pc = FakePC(_state(active_layer=7))
-    r = Actions(pc, FakeComfy()).remove_background()
+class SpeckComfy(FakeComfy):
+    """BiRefNet answer: a subject disc plus a speck of old background far from it."""
+
+    def run(self, prompt, on_progress=None):
+        self.prompts.append(prompt)
+        from PIL import ImageDraw
+        m = Image.new("RGB", (1000, 800), (0, 0, 0))
+        d = ImageDraw.Draw(m)
+        d.ellipse((300, 200, 700, 600), fill=(255, 255, 255))
+        d.rectangle((20, 20, 28, 28), fill=(255, 255, 255))
+        return [m]
+
+
+class LayerPC(FakePC):
+    def export_layer_rgba(self, doc, layer_id):
+        self.calls.append(("export_layer_rgba", doc, layer_id))
+        return Image.new("RGBA", (self.st.width, self.st.height), (10, 20, 30, 255))
+
+
+def test_remove_background_makes_a_clean_cutout_layer_and_hides_the_original():
+    pc = LayerPC(_state(active_layer=7))
+    r = Actions(pc, SpeckComfy()).remove_background()
     assert r.ok
-    assert ("reveal", 0, 7) in pc.calls
-    assert ("run", "select.deselect", {}) in pc.calls
+    p = [c for c in pc.calls if c[0] == "place_layer"][0]
+    assert p[4] == "Sujet détouré" and p[6] == 7 and p[3] == (0, 0)       # new layer right above the original
+    mask = np.asarray(p[5])
+    assert mask[400, 500] >= 250 and mask[24, 24] == 0                     # speck of old background removed
+    assert ("run", "layer.setProps", {"layer": 7, "visible": False}) in pc.calls   # original kept, hidden
+    assert "reveal" not in pc.names()
 
 
 def test_generate_image_layer_covers_canvas():

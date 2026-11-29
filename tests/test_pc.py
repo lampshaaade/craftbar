@@ -172,3 +172,11 @@ def test_layer_below(server, monkeypatch):
     assert pc.layer_below(0, 9) == 7
     assert pc.layer_below(0, 7) == 3
     assert pc.layer_below(0, 3) is None
+
+
+def test_layer_below_skips_hidden_layers(server, monkeypatch):
+    s, tok = server
+    pc = PhotoCraft(port=s.port, token_file=str(tok))
+    layers = [{"id": 9, "visible": True}, {"id": 7, "visible": False}, {"id": 3, "visible": True}]
+    monkeypatch.setattr(pc, "run", lambda c, p=None: {"layers": layers})
+    assert pc.layer_below(0, 9) == 3          # the hidden original under a cut-out is not "the background"

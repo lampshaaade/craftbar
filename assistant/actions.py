@@ -116,10 +116,19 @@ class Actions:
     def _upload(self, img, kind):
         return self.comfy.upload(img, f"pca_{kind}_{uuid.uuid4().hex[:8]}.png")
 
-    def _subject_mask(self, st, progress) -> Image.Image | None:
+    def _subject_mask(self, st, progress, with_image: bool = False):
+        """BiRefNet mask re-fitted to the full-resolution image (its own output is 1024 px), with stray
+        specks of old background removed and pinholes filled."""
+        from .matte import clean_islands, refine_alpha
         img = self.pc.export_composite(st.index)
         out = self._run("birefnet_mask", self._cb(progress, "Analyse du sujet…"), IMAGE=self._upload(img, "src"))
-        return _mask_present(out.resize(img.size))
+        raw = np.asarray(out.convert("L").resize(img.size, Image.BICUBIC))
+        if raw.max() < 128:
+            return (None, img) if with_image else None
+        if progress:
+            progress(0.95, "Affinage du contour…")
+        m = Image.fromarray(clean_islands(refine_alpha(np.asarray(img), raw)))
+        return (m, img) if with_image else m
 
     @staticmethod
     def _seeds(n):
@@ -160,14 +169,20 @@ class Actions:
         if self.use_native:
             self.pc.run("layer.removeBackground", {})
             return ActionResult(True, "Arrière-plan supprimé")
-        m = self._subject_mask(st, progress)
+        from .matte import decontaminate
+        m, comp = self._subject_mask(st, progress, with_image=True)
         if m is None:
             return ActionResult(False, "Aucun sujet trouvé")
-        self.pc.mask_to_selection(st.index, m)
-        self.pc.reveal_selection_as_mask(st.index, st.active_layer)
-        if self.pc.state().has_selection:  # revealSelection may already consume it
-            self.pc.run("select.deselect", {})
-        return ActionResult(True, "Arrière-plan supprimé")
+        # Edge pixels still carry the old background's colour: a mask alone keeps that halo. The cut-out
+        # is a new layer with decontaminated colours; the original layer is kept, only hidden.
+        layer = self.pc.export_layer_rgba(st.index, st.active_layer)
+        alpha = np.minimum(np.asarray(m), np.asarray(layer.getchannel("A")))
+        pixels = decontaminate(np.asarray(comp), alpha)
+        lid = self.pc.place_layer(st.index, Image.fromarray(pixels), (0, 0), "Sujet détouré",
+                                  Image.fromarray(alpha), above_layer=st.active_layer)
+        self.pc.run("layer.setProps", {"layer": st.active_layer, "visible": False})
+        self.pc.run("layer.select", {"layer": lid})
+        return ActionResult(True, "Arrière-plan supprimé (calque « Sujet détouré », original masqué)")
 
     def select_by_text(self, text: str, progress: Progress = None) -> ActionResult:
         st = self._doc()

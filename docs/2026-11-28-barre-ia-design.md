@@ -153,3 +153,11 @@ Les 3 variantes sont générées l'une après l'autre (graines différentes), et
   - **Teinte/Saturation** « Harmo · Saturation » : la saturation globale.
 - **Valeurs réglées en boucle fermée** : on crée le calque, on exporte la composition, on mesure dans la région visée, on corrige avec `layer.setAdjustment`, jusqu'à 4 passes. Les formules internes de PhotoCraft ne sont pas documentées, donc la boucle fonctionne quelles qu'elles soient (testée contre un faux PhotoCraft aux gains inconnus).
 - Le mode « Pixels » (calque fusionné) et l'option IA Qwen restent disponibles. Le réglage par gamme de couleurs dans Teinte/Saturation est reporté.
+
+## Ajout du 29/11/2026 : détourage plus propre (validé par l'utilisateur)
+
+- **Modèle** : BiRefNet est conservé. Comparé sur le chien et le chat, lucida rendait le chien semi-transparent et coupait les moustaches du chat.
+- **Recalage** : filtre guidé couleur sur l'image en pleine résolution, utilisé seulement si l'image dépasse 1,6 fois la résolution du modèle (1024 px). En dessous, le bord du modèle est déjà net et le filtre ne faisait que l'adoucir (vérifié sur le chien en 1500 px).
+- **Nettoyage** : les îlots inférieurs à 5 % de la plus grande partie sont supprimés, et les trous fermés inférieurs à 1 % de l'image sont bouchés.
+- **Décontamination** : la couleur de l'ancien fond (moyenne locale des pixels sûrs du fond) est retirée des pixels semi-transparents. Le résultat est un calque « Sujet détouré » ; le calque d'origine est masqué sans être modifié.
+- **Harmoniser** et la recherche du « fond » ignorent les calques masqués : `layer_below` saute l'original caché.

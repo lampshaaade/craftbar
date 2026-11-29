@@ -110,6 +110,8 @@ def test_live_expand_from_crop_frame(env):
                                                       {"kind": "move", "x": -150, "y": 512},
                                                       {"kind": "up", "x": -300, "y": 512}]})
     time.sleep(1)
+    if not pc.call("ui.inspect")["taskBar"].get("visible"):
+        pytest.skip("PhotoCraft's window is not drawing (minimised or hidden): simulated crop drags never apply")
     r = a.generative_expand("", n=1, from_crop=True)
     assert r.ok, r.message_fr
     # the frame now runs past the image's left edge: that strip must now hold generated pixels

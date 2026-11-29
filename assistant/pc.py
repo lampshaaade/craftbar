@@ -147,10 +147,16 @@ class PhotoCraft:
         self.run("layer.setAdjustment", {"layer": layer_id, **params})
 
     def layer_below(self, doc: int, layer_id: int) -> int | None:
-        """The layer right under `layer_id` in the stack (document.inspect lists the top layer first)."""
-        ids = [l["id"] for l in self.run("document.inspect", {"document": doc})["layers"]]
-        i = ids.index(layer_id) if layer_id in ids else -1
-        return ids[i + 1] if 0 <= i < len(ids) - 1 else None
+        """The first visible layer under `layer_id` (document.inspect lists the top layer first).
+        Hidden layers are skipped: after a cut-out the original sits hidden right under it."""
+        layers = self.run("document.inspect", {"document": doc})["layers"]
+        ids = [l["id"] for l in layers]
+        if layer_id not in ids:
+            return None
+        for l in layers[ids.index(layer_id) + 1:]:
+            if l.get("visible", True):
+                return l["id"]
+        return None
 
     def history_len(self, doc: int) -> int:
         return len(self.run("document.inspect", {"document": doc}).get("history") or [])
