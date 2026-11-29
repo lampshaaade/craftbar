@@ -285,6 +285,10 @@ class Api:
                      output=str(o.get("output", "layers")),
                      needs_comfy=bool(o.get("ai", False)))
 
+    def remove_object(self):
+        self._app.session_text = ""
+        self._app.run_action(self._app.actions.remove_object, self._app.variants)
+
     def generative_fill(self, text):
         self._app.session_text = text.strip()
         self._app.run_action(self._app.actions.generative_fill, text, self._app.variants)

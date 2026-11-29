@@ -284,6 +284,79 @@ class Actions:
                              make=rebuild(text), rebuild=rebuild, behind=st.active_layer)
         return ActionResult(True, "", self._generate(s, n, progress, "Arrière-plan"))
 
+    # ---- object removal ------------------------------------------------------------------
+    LAMA_MAX = 1024  # LaMa works best around this size; larger crops are reduced, then grain-matched
+
+    def _remove_core(self, image: Image.Image, sel_full: np.ndarray, progress: Progress = None):
+        """(result RGB array, erased pixels, 'objet' | 'sélection', scale used for LaMa) for one crop."""
+        import json
+
+        from .remove import _grow, choose_erase, erase_mask, grain_match, prompt_points, shadow_region
+        w, h = image.size
+        k = min(1.0, self.LAMA_MAX / max(w, h))
+        size = (max(16, round(w * k)), max(16, round(h * k)))
+        small = image.resize(size, Image.LANCZOS)
+        sel = np.asarray(Image.fromarray((sel_full * 255).astype(np.uint8)).resize(size, Image.NEAREST)) > 127
+        up = self._upload(small, "rm")
+
+        pos, neg = prompt_points(sel)
+        candidates = []
+        for negs in ([], neg):  # centre point alone first; with rim points only if needed
+            out = self._run("sam3_points", self._cb(progress, "Recherche de l'objet…"), IMAGE=up,
+                            POS=json.dumps(pos), NEG=json.dumps(negs))
+            candidates.append(np.asarray(out.convert("L").resize(size)) > 127)
+            if choose_erase(sel, candidates[-1:])[1] == "objet":
+                break
+        erase_small, used = choose_erase(sel, candidates)
+        if used == "objet":
+            # the object alone leaves its cast shadow behind: a first fill of the whole selection shows
+            # what the surface looks like, the darker pixels next to the object are its shadow
+            obj = next(o for o in candidates if erase_mask(sel, o)[1] == "objet") & _grow(sel, 2)
+            first = self._run("lama_inpaint", self._cb(progress, "Analyse de l'ombre…"), IMAGE=up,
+                              MASK=self._upload(Image.fromarray((sel * 255).astype(np.uint8)), "rmsel"))
+            shadow = shadow_region(np.asarray(small), np.asarray(first.convert("RGB").resize(size)), sel, obj)
+            if shadow.any():
+                d = max(6, round(0.15 * np.sqrt(obj.sum() / np.pi)))
+                erase_small = _grow(obj | shadow, d) & _grow(sel, d)
+
+        mask_small = Image.fromarray((erase_small * 255).astype(np.uint8))
+        lama = self._run("lama_inpaint", self._cb(progress, "Effacement…"), IMAGE=up,
+                         MASK=self._upload(mask_small, "rmmask"))
+        filled = lama.convert("RGB").resize(image.size, Image.LANCZOS)
+        erase = np.asarray(mask_small.resize(image.size, Image.BILINEAR)) > 127
+        result = np.where(erase[..., None], np.asarray(filled), np.asarray(image))
+        result = grain_match(result, np.asarray(image), erase)
+
+        return result, erase, used, k
+
+    def remove_object(self, n: int = 3, progress: Progress = None) -> ActionResult:
+        """Photoshop-style Remove from a rough selection: SAM finds the object inside it (centre point,
+        then rim points as background), LaMa erases it from its surroundings (no invented content),
+        grain is matched, and the result is a masked layer. More versions come from Qwen on demand."""
+        st = self._doc()
+        if not st.has_selection or not st.selection_bounds:
+            return ActionResult(False, "Faites d'abord une sélection grossière autour de l'objet")
+        x, y, w, h = context_rect(st.selection_bounds, (st.width, st.height))
+        crop = (x, y, w, h)
+        image = self.pc.export_composite(st.index, crop=crop).convert("RGB")
+        sel_full = np.asarray(self.pc.export_selection_mask(st.index, crop=crop)) > 127
+        if not sel_full.any():
+            return ActionResult(False, "La sélection est vide")
+        result, erase, used, k = self._remove_core(image, sel_full, progress)
+        soft = Image.fromarray((erase * 255).astype(np.uint8)).filter(ImageFilter.GaussianBlur(max(1.5, 1.5 / k)))
+
+        # More versions: Qwen reworks the LaMa result (light partial denoise) instead of filling from an
+        # empty area, which tends to paint a ghost of the object's silhouette
+        cleaned = Image.fromarray(result)
+        rebuild = self._inpaint(cleaned, Image.fromarray((erase * 255).astype(np.uint8)), prompts.fill_prompt,
+                                ref_image=cleaned, workflow="qwen_refine", SIGMAS=self._refine_sigmas(0.55))
+        s = VariationSession(self.pc, list(st.layer_ids), (x, y), "Objet supprimé", soft,
+                             make=rebuild(""), rebuild=rebuild)
+        s.images = [Image.fromarray(result)]
+        s.place_first()
+        what = "l'objet détecté" if used == "objet" else "toute la sélection (aucun objet net détecté)"
+        return ActionResult(True, f"Supprimé : {what}", s)
+
     # ---- colour harmonisation ------------------------------------------------------------
     # Turbo schedule tail used for a light rework (img2img): more steps = stronger change.
     _SIG = [1.0, 0.978453, 0.95418, 0.926626, 0.89508, 0.845148, 0.704534, 0.414568, 0.0]

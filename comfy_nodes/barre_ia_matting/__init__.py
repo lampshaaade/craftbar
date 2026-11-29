@@ -15,6 +15,7 @@ import torch
 
 sys.path.insert(0, os.path.dirname(__file__))
 from plan import make_trimap, merge_tiles, tile_plan  # noqa: E402
+from lama import BarreIA_LamaInpaint  # noqa: E402
 
 import comfy.model_management as mm  # noqa: E402
 import folder_paths  # noqa: E402
@@ -114,8 +115,10 @@ class BarreIA_ViTMatteRefine:
 NODE_CLASS_MAPPINGS = {
     "BarreIA_RemoveBackgroundHR": BarreIA_RemoveBackgroundHR,
     "BarreIA_ViTMatteRefine": BarreIA_ViTMatteRefine,
+    "BarreIA_LamaInpaint": BarreIA_LamaInpaint,
 }
 NODE_DISPLAY_NAME_MAPPINGS = {
     "BarreIA_RemoveBackgroundHR": "Barre IA · Remove Background (HR)",
     "BarreIA_ViTMatteRefine": "Barre IA · ViTMatte edge refine",
+    "BarreIA_LamaInpaint": "Barre IA · LaMa inpaint (remove)",
 }

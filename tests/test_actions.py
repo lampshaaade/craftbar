@@ -1,9 +1,9 @@
 import numpy as np
 import pytest
-from PIL import Image
+from PIL import Image, ImageDraw
 
 from assistant.actions import Actions, ROTATED_MSG
-from assistant.geometry import ExpandPlan
+from assistant.geometry import ExpandPlan, context_rect
 from assistant.pc import DocState
 
 
@@ -630,3 +630,89 @@ def test_hair_refine_option_adds_vitmatte():
     a.hair_refine = True
     a.select_subject()
     assert "BarreIA_ViTMatteRefine" in _workflow_kinds(comfy)[0]
+
+
+# ---- remove object ---------------------------------------------------------------------------
+class RemoveComfy(FakeComfy):
+    """SAM answers with `sam` (L image, crop-sized) or a full plane; LaMa answers a flat colour."""
+
+    def __init__(self, sam=None):
+        super().__init__()
+        self.sam = sam
+
+    def run(self, prompt, on_progress=None):
+        self.prompts.append(prompt)
+        kinds = {n["class_type"] for n in prompt.values()}
+        load = next(n for n in prompt.values() if n["class_type"] == "LoadImage")
+        size = self.uploaded[load["inputs"]["image"]].size
+        if "SAM3_Detect" in kinds:
+            return [(self.sam.resize(size) if self.sam is not None else Image.new("L", size, 255)).convert("RGB")]
+        if "BarreIA_LamaInpaint" in kinds:
+            return [Image.new("RGB", size, (200, 180, 160))]
+        return super().run(prompt, on_progress)
+
+    uploaded = {}
+
+    def upload(self, img, name):
+        self.uploaded[name] = img
+        return name
+
+
+def _remove_pc():
+    sel = Image.new("L", (1000, 800), 0)
+    ImageDraw.Draw(sel).rectangle((300, 250, 700, 550), fill=255)          # rough rectangle
+    return HistPC(_state(has_selection=True, selection_bounds=(300, 250, 701, 551), layer_ids=[1]), sel_mask=sel)
+
+
+def test_remove_object_erases_only_the_object_found_in_a_rough_selection():
+    pc = _remove_pc()
+    x, y, w, h = context_rect((300, 250, 701, 551), (1000, 800))
+    sam = Image.new("L", (w, h), 0)
+    ImageDraw.Draw(sam).ellipse((450 - x, 350 - y, 550 - x, 450 - y), fill=255)   # the object in the middle
+    r = Actions(pc, RemoveComfy(sam)).remove_object(n=1)
+    assert r.ok and "objet" in r.message_fr
+    p = [c for c in pc.calls if c[0] == "place_layer"][0]
+    assert p[4] == "Objet supprimé" and p[3] == (x, y) and p[2] == (w, h)
+    m = np.asarray(p[5])
+    assert m[400 - y, 500 - x] >= 250                        # the object is replaced
+    assert m[260 - y, 310 - x] == 0                          # the rest of the rough selection is kept
+
+
+def test_remove_object_falls_back_to_the_selection_when_sam_grabs_the_surface():
+    pc = _remove_pc()
+    r = Actions(pc, RemoveComfy(None)).remove_object(n=1)
+    assert r.ok and "sélection" in r.message_fr
+    x, y, w, h = context_rect((300, 250, 701, 551), (1000, 800))
+    m = np.asarray([c for c in pc.calls if c[0] == "place_layer"][0][5])
+    assert m[260 - y, 310 - x] >= 250
+
+
+def test_remove_object_needs_a_selection():
+    r = Actions(HistPC(_state(has_selection=False)), RemoveComfy()).remove_object()
+    assert not r.ok and "sélection" in r.message_fr
+
+
+def test_more_versions_of_a_removal_come_from_qwen():
+    pc = _remove_pc()
+    comfy = RemoveComfy(None)
+    a = Actions(pc, comfy)
+    r = a.remove_object(n=1)
+    a.more(r.session, 2)
+    assert r.session.count == 3
+    assert any("TextEncodeQwenImage21" in {n["class_type"] for n in p.values()} for p in comfy.prompts)
+
+
+def test_remove_object_takes_the_cast_shadow_and_refines_from_lama_for_more_versions():
+    pc = _remove_pc()
+    x, y, w, h = context_rect((300, 250, 701, 551), (1000, 800))
+    sam = Image.new("L", (w, h), 0)
+    ImageDraw.Draw(sam).ellipse((450 - x, 350 - y, 550 - x, 450 - y), fill=255)
+    comfy = RemoveComfy(sam)
+    a = Actions(pc, comfy)
+    r = a.remove_object(n=1)
+    lama_runs = [p for p in comfy.prompts if "BarreIA_LamaInpaint" in {n["class_type"] for n in p.values()}]
+    assert len(lama_runs) == 2                     # a first fill to see the shadow, then the real one
+    a.more(r.session, 1)
+    last = comfy.prompts[-1]
+    sig = next(n for n in last.values() if n["class_type"] == "ManualSigmas")["inputs"]["sigmas"]
+    assert not sig.startswith("1.0")               # Qwen reworks the LaMa result, it does not start from scratch
