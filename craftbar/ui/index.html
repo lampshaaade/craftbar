@@ -51,7 +51,7 @@
   <!-- message -->
   <div class="group" data-mode="message"><span id="message"></span></div>
 
-  <button class="icon more" data-act="menu" title="Plus d'options">⋯</button>
+  <button class="icon more" data-act="menu" title="Plus d'options">⋯<span class="update-dot" hidden></span></button>
 </div>
 
 <div id="harmo" class="menu" hidden>
@@ -88,6 +88,7 @@
   <label class="check" title="ViTMatte recalcule la transparence du contour : fourrure plus douce, mais peut atténuer les moustaches fines"><input type="checkbox" id="hair"> Affiner les cheveux (ViTMatte, plus lent)</label>
   <label class="check"><input type="checkbox" id="native"> Sujet / arrière-plan : outils PhotoCraft</label>
   <label class="check"><input type="checkbox" id="pin"> Épingler la position</label>
+  <button class="menu-item update-item" id="update-item" data-act="update_now" hidden></button>
   <button class="menu-item" data-act="harmo">Harmoniser les couleurs…</button>
   <button class="menu-item" data-act="reset_position">Réinitialiser la position</button>
   <button class="menu-item" data-act="hide">Masquer la barre</button>

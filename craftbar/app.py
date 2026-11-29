@@ -15,7 +15,8 @@ import webview
 
 from .actions import Actions, ActionResult
 from .comfy import ComfyClient, ComfyError, ComfyUnavailable
-from .config import PATHS
+from . import __version__, update
+from .config import PATHS, REPO
 from .controller import BAR_SIZE, layout
 from .pc import PhotoCraft, PhotoCraftUnavailable, _foreground_pid, _photocraft_window, photocraft_hwnd
 
@@ -70,6 +71,7 @@ class App:
         self.state = None
         self.pushed = None
         self.message_until = 0.0
+        self.update_info = None   # {'version', 'title'} when a newer release exists
         self.pushed_at = 0.0
         self.sessions = []        # every generated layer's variants, to come back to them later
         self.dismissed = None     # layer whose variants the user closed (✕) while it stays selected
@@ -200,6 +202,8 @@ class App:
         if time.time() < self.message_until and not self.busy:
             return
         payload = {"mode": mode}
+        if self.update_info:
+            payload["update"] = self.update_info
         if result:
             payload.update(index=session.index, count=session.count)
         # re-sent every 2 s as well, so a display that missed a message always recovers
@@ -207,6 +211,21 @@ class App:
             self.pushed = payload
             self.pushed_at = time.time()
             self.js(payload)
+
+    # ---- update check ----------------------------------------------------------
+    def check_update_once(self):
+        rel = update.latest_release()
+        if rel and update.is_newer(rel["version"], __version__):
+            self.update_info = {"version": rel["version"], "title": rel["title"]}
+            self.pushed = None
+
+    def update_loop(self):
+        while True:
+            try:
+                self.check_update_once()
+            except Exception:
+                log.exception("update check")
+            time.sleep(24 * 3600)
 
     # ---- running actions ------------------------------------------------------
     def _progress(self, frac, label):
@@ -406,6 +425,20 @@ class Api:
     def hide(self):
         self._app.hidden_by_user = True
 
+    def update_now(self):
+        """Download the latest installer and run it (/UPDATE); the bar closes, the installer relaunches it."""
+        a = self._app
+
+        def go(progress=None):
+            try:
+                update.start_update(PATHS, progress=progress)
+            except update.UpdateError as e:
+                return ActionResult(False, str(e))
+            if a.window:
+                a.window.destroy()
+            return ActionResult(True)
+        a.run_action(go, needs_comfy=False)
+
 
 SETTINGS = PATHS.bridge / "craftbar_settings.json"
 
@@ -451,7 +484,12 @@ def main():
         background_color="#2b2b2b", easy_drag=False, focus=True,
     )
     threading.Thread(target=lambda: app.comfy.ensure_running(timeout=180), daemon=True).start()
-    webview.start(lambda: threading.Thread(target=app.poll_loop, daemon=True).start())
+
+    def start_threads():
+        threading.Thread(target=app.poll_loop, daemon=True).start()
+        if not update.is_dev_checkout(REPO):
+            threading.Thread(target=app.update_loop, daemon=True).start()
+    webview.start(start_threads)
 
 
 if __name__ == "__main__":

@@ -57,3 +57,8 @@ button.wide { width: 100%; justify-content: center; margin-top: 6px; }
 .seg-n button { padding: 0 7px; height: 24px; border: 0; border-radius: 0; background: transparent; color: var(--muted);
   font-variant-numeric: tabular-nums; }
 .seg-n button.sel { background: var(--blue); color: #fff; }
+
+button.more { position: relative; }
+.update-dot { position: absolute; top: 5px; right: 4px; width: 8px; height: 8px; border-radius: 50%; background: var(--blue); }
+.update-dot[hidden] { display: none; }
+.menu-item.update-item { color: #6aa9ff; font-weight: 600; }

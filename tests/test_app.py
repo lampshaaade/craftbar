@@ -311,3 +311,62 @@ def test_the_bar_belongs_to_photocraft_window(monkeypatch):
     app.tick()
     app.tick()
     assert owners == [(1, -8, 777)]                  # GWLP_HWNDPARENT = owner, set once
+
+
+# ---- update notice ----------------------------------------------------------------------------
+def test_app_pushes_the_update_notice():
+    app = App()
+    sent = []
+    app.js = sent.append
+    app.update_info = {"version": "0.2.0", "title": "x"}
+    app.poll_pc = _poll(lambda: _st([1]))
+    app.tick()
+    assert sent[-1]["update"] == {"version": "0.2.0", "title": "x"}
+
+
+def test_no_update_key_without_a_known_update():
+    app = App()
+    sent = []
+    app.js = sent.append
+    app.poll_pc = _poll(lambda: _st([1]))
+    app.tick()
+    assert "update" not in sent[-1]
+
+
+def test_check_update_once_stores_a_newer_release(monkeypatch):
+    import craftbar.app as appmod
+    monkeypatch.setattr(appmod.update, "latest_release", lambda: {"version": "9.9.9", "title": "t", "url": "u"})
+    app = App()
+    app.check_update_once()
+    assert app.update_info == {"version": "9.9.9", "title": "t"}
+    monkeypatch.setattr(appmod.update, "latest_release", lambda: {"version": "0.0.1", "title": "t", "url": "u"})
+    app.update_info = None
+    app.check_update_once()
+    assert app.update_info is None
+
+
+def test_update_now_closes_the_bar_after_launching(monkeypatch):
+    import craftbar.app as appmod
+    app = App()
+    calls = []
+    monkeypatch.setattr(appmod.update, "start_update", lambda paths, progress=None: calls.append("go") or True)
+    closed = []
+    app.window = type("W", (), {"destroy": lambda self: closed.append(1)})()
+    app.run_action = lambda fn, *a, **k: fn(progress=lambda f, l: None)
+    Api(app).update_now()
+    assert calls == ["go"] and closed == [1]
+
+
+def test_update_now_failure_keeps_the_bar(monkeypatch):
+    import craftbar.app as appmod
+    app = App()
+
+    def fail(paths, progress=None):
+        raise appmod.update.UpdateError("Téléchargement impossible")
+    monkeypatch.setattr(appmod.update, "start_update", fail)
+    closed = []
+    app.window = type("W", (), {"destroy": lambda self: closed.append(1)})()
+    out = []
+    app.run_action = lambda fn, *a, **k: out.append(fn(progress=lambda f, l: None))
+    Api(app).update_now()
+    assert closed == [] and out[0].ok is False and "Téléchargement" in out[0].message_fr

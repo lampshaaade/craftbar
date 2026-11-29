@@ -21,6 +21,9 @@ function render() {
   $("#progress-fill").style.width = `${Math.round(st.progress * 100)}%`;
   $("#message").textContent = st.message;
   $("#bar").classList.toggle("error", st.error);
+  $(".update-dot").hidden = !st.update;
+  $("#update-item").hidden = !st.update;
+  if (st.update) $("#update-item").textContent = `Mise à jour vers v${st.update.version} disponible — installer`;
   const input = $("#prompt");
   if (promptLike) {
     input.placeholder = mode === "expand" ? "Ajoutez une consigne (facultatif)…"
@@ -116,6 +119,7 @@ document.addEventListener("click", (e) => {
   if (!act) return;
   if (act === "menu") { $("#harmo").hidden = true; $("#menu").hidden = !$("#menu").hidden; return render(); }
   if (act === "harmo") { $("#menu").hidden = true; $("#harmo").hidden = !$("#harmo").hidden; return render(); }
+  if (act === "update_now") { $("#menu").hidden = true; fit(); return api().update_now(); }
   if (act === "close") return closePrompt();
   if (act === "prev") return api().variation(-1);
   if (act === "next") return api().variation(1);
