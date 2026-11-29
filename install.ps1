@@ -43,6 +43,9 @@ $Root = [IO.Path]::GetFullPath($Root)
 $ComfyUrl = 'https://github.com/Comfy-Org/ComfyUI/releases/download/v0.46.0/ComfyUI_windows_portable_nvidia.7z'
 $PhotoCraftUrl = 'https://github.com/storytold/photocraft/releases/download/v0.23.1/photocraft-0.23.1-windows-x64-portable.zip'
 $SevenZipUrl = 'https://www.7-zip.org/a/7zr.exe'
+# Windows' own tools (another curl or tar on the PATH, e.g. Git's, may behave differently)
+$Curl = Join-Path $env:SystemRoot 'System32\curl.exe'
+$Tar = Join-Path $env:SystemRoot 'System32	ar.exe'
 
 $HF = 'https://huggingface.co'
 $Models = @(
@@ -90,7 +93,7 @@ function Get-Download($Url, $Dest, [long]$Size = 0, [string]$Sha = '') {
     }
     $part = "$Dest.part"
     Info "downloading $(Split-Path -Leaf $Dest)$(if ($Size) { ' ({0:N1} GB)' -f ($Size / 1GB) })"
-    & curl.exe -L --fail --retry 5 --retry-delay 5 -C - --progress-bar -o $part $Url
+    & $Curl -L --fail --retry 5 --retry-delay 5 -C - --progress-bar -o $part $Url
     if ($LASTEXITCODE -ne 0) { throw "Download failed ($LASTEXITCODE): $Url" }
     if ($Size -and (Get-Item $part).Length -ne $Size) { throw "Wrong size for $Dest; run the installer again to resume." }
     if ($Sha) {
@@ -121,7 +124,7 @@ New-Item -ItemType Directory -Force -Path $Root | Out-Null
 $free = (Get-PSDrive -Name ($Root.Substring(0, 1))).Free / 1GB
 Info ("free space on {0}: {1:N0} GB (about 30 GB needed)" -f $Root.Substring(0, 2), $free)
 if ($free -lt 30) { throw 'Not enough free disk space.' }
-if (-not (Get-Command curl.exe -ErrorAction SilentlyContinue)) { throw 'curl.exe not found (Windows 10 1803 or later needed).' }
+if (-not (Test-Path $Curl) -or -not (Test-Path $Tar)) { throw 'curl.exe / tar.exe not found in System32 (Windows 10 1803 or later needed).' }
 
 if (-not $Yes) {
     Write-Host ''
@@ -198,7 +201,7 @@ if (Test-Path (Join-Path $PhotoCraft 'photocraft.exe')) {
     Get-Download $PhotoCraftUrl $zip 143135209
     # tar.exe (Windows 10 1803+) reads zip files; Expand-Archive fails on this one under PowerShell 5.1
     New-Item -ItemType Directory -Force -Path $PhotoCraft | Out-Null
-    & tar.exe -xf $zip -C $PhotoCraft
+    & $Tar -xf $zip -C $PhotoCraft
     if ($LASTEXITCODE -ne 0 -or -not (Test-Path (Join-Path $PhotoCraft 'photocraft.exe'))) { throw 'Could not extract PhotoCraft.' }
     Info "installed in $PhotoCraft"
 }
