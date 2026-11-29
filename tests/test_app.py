@@ -466,3 +466,28 @@ def test_only_one_tutorial_window_at_a_time(monkeypatch):
 def test_centred_on_the_owner_window():
     import craftbar.app as appmod
     assert appmod.centered((100, 100, 1100, 900), (560, 440)) == (320, 280)
+
+
+def test_closing_the_tutorial_window_any_way_counts_as_seen(monkeypatch):
+    """Alt+F4 or PhotoCraft closing destroys the window without the page's JS: the closed event saves it."""
+    import craftbar.app as appmod
+    appmod._save_settings(tutorial_done=False)
+
+    class Ev:
+        def __init__(self):
+            self.handlers = []
+
+        def __iadd__(self, h):
+            self.handlers.append(h)
+            return self
+    win = type("W", (), {})()
+    win.events = type("E", (), {"closed": Ev(), "loaded": type("L", (), {"wait": lambda self, t: True})()})()
+    monkeypatch.setattr(appmod, "user32", FakeUser32(visible=False))
+    app = App()
+    app.tutorial = win
+    app._place_tutorial(win)
+    for h in win.events.closed.handlers:
+        h()
+    assert appmod._load_settings()["tutorial_done"] is True and app.tutorial is None
+    Api(app).tutorial_done()                      # idempotent after the closed event
+    assert appmod._load_settings()["tutorial_done"] is True

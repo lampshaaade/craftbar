@@ -254,10 +254,15 @@ class App:
             self.tutorial = win
         threading.Thread(target=self._place_tutorial, args=(win,), daemon=True).start()
 
+    def _tutorial_closed(self, *_):
+        """Every way of closing (buttons, Alt+F4, PhotoCraft closing) counts as seen."""
+        self.tutorial = None
+        _save_settings(tutorial_done=True)
+
     def _place_tutorial(self, win):
         try:
             try:
-                win.events.closed += lambda *a: setattr(self, "tutorial", None)
+                win.events.closed += self._tutorial_closed
                 win.events.loaded.wait(15)
             except Exception:
                 pass
@@ -503,7 +508,10 @@ class Api:
         _save_settings(tutorial_done=True)
         win, a.tutorial = a.tutorial, None
         if win is not None:
-            win.destroy()
+            try:
+                win.destroy()
+            except Exception:
+                pass   # already closed
 
     def update_now(self):
         """Download the latest installer and run it (/UPDATE); the bar closes, the installer relaunches it."""
