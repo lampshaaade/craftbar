@@ -1,17 +1,19 @@
 """Ground-truth benchmark for removing a ceiling light with its glow and flare rays."""
 import sys
+from pathlib import Path
 
-sys.path.insert(0, r"H:\AI\Assistant")
+sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 import numpy as np
 from PIL import Image, ImageDraw
 
 import assistant.remove as rm
 from assistant.actions import Actions
 from assistant.comfy import ComfyClient
+from assistant.config import PATHS
 
 c = ComfyClient()
 A = Actions(None, c)
-OUT = r"H:\AI\outputs\remove_case\bench"
+OUT = str(PATHS.outputs / "remove_case" / "bench")
 
 
 def lamp(clean, cx, cy, size=26, glow=60, ray_len=260, rays=8):

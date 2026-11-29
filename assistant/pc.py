@@ -18,7 +18,9 @@ from dataclasses import dataclass
 
 from PIL import Image
 
-BRIDGE_DIR = r"H:\AI\photocraft-bridge"
+from .config import PATHS
+
+BRIDGE_DIR = str(PATHS.bridge)
 TOKEN_FILE = os.path.join(BRIDGE_DIR, "control.token")
 PORT = 7878
 
@@ -402,7 +404,7 @@ def photocraft_hwnd():
         if "PhotoCraft" in buf.value:
             p = wt.DWORD()
             _user32.GetWindowThreadProcessId(hwnd, ctypes.byref(p))
-            if is_photocraft_exe(_process_path(p.value)):  # not an Explorer window on H:\AI\PhotoCraft
+            if is_photocraft_exe(_process_path(p.value)):  # not an Explorer window on PhotoCraft's folder
                 found.append(hwnd)
                 return False
         return True

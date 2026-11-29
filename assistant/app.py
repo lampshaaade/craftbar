@@ -15,6 +15,7 @@ import webview
 
 from .actions import Actions, ActionResult
 from .comfy import ComfyClient, ComfyError, ComfyUnavailable
+from .config import PATHS
 from .controller import BAR_SIZE, layout
 from .pc import PhotoCraft, PhotoCraftUnavailable, _foreground_pid, _photocraft_window, photocraft_hwnd
 
@@ -406,7 +407,7 @@ class Api:
         self._app.hidden_by_user = True
 
 
-SETTINGS = Path("H:/AI/photocraft-bridge/barre_settings.json")
+SETTINGS = PATHS.bridge / "barre_settings.json"
 
 
 def _load_settings() -> dict:
@@ -439,9 +440,9 @@ def ensure_console_streams(log_path):
 
 
 def main():
-    ensure_console_streams(Path("H:/AI/logs/barre.err"))
+    ensure_console_streams(PATHS.logs / "barre.err")
     if os.environ.get("BARRE_DEBUG"):
-        logging.basicConfig(level=logging.DEBUG, filename=str(Path("H:/AI/logs/barre.log")))
+        logging.basicConfig(level=logging.DEBUG, filename=str(PATHS.logs / "barre.log"))
     app = App()
     api = Api(app)
     app.window = webview.create_window(

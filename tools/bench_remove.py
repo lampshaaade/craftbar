@@ -2,17 +2,19 @@
 shadow), rough elliptical selections, error measured against the clean image."""
 import json
 import sys
+from pathlib import Path
 
-sys.path.insert(0, r"H:\AI\Assistant")
+sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 import numpy as np
 from PIL import Image, ImageDraw, ImageFilter
 
 from assistant import prompts, workflows
 from assistant.comfy import ComfyClient
+from assistant.config import PATHS
 from assistant.remove import choose_erase, grain_match, prompt_points
 
 c = ComfyClient()
-OUT = r"H:\AI\outputs\remove_case\bench"
+OUT = str(PATHS.outputs / "remove_case" / "bench")
 import os
 os.makedirs(OUT, exist_ok=True)
 
@@ -28,7 +30,7 @@ def gen(prompt, seed):
 
 
 # objects: the bowl (SAM in the cat photo) and a small cut-out cat
-cat = Image.open(r"H:\AI\Assistant\tests\fixtures\cat.png").convert("RGB")
+cat = Image.open(Path(__file__).resolve().parent.parent / "tests" / "fixtures" / "cat.png").convert("RGB")
 upc = c.upload(cat, "bench_cat.png")
 bowl_m = c.run(workflows.build("sam3_points", IMAGE=upc, POS=json.dumps([{"x": 190, "y": 800}]), NEG="[]"))[0].convert("L")
 cat_m = c.run(workflows.build("matte_hr", IMAGE=upc))[0].convert("L").resize(cat.size)

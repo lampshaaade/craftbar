@@ -130,8 +130,8 @@ def test_task_bar_rect_is_made_screen_relative():
 
 def test_photocraft_window_is_matched_by_executable_not_title():
     from assistant.pc import is_photocraft_exe
-    assert is_photocraft_exe(r"H:\AI\PhotoCraft\photocraft.exe")
-    assert not is_photocraft_exe(r"C:\Windows\explorer.exe")          # an Explorer window on H:\AI\PhotoCraft
+    assert is_photocraft_exe(r"D:\Apps\PhotoCraft\photocraft.exe")
+    assert not is_photocraft_exe(r"C:\Windows\explorer.exe")          # an Explorer window on the PhotoCraft folder
     assert not is_photocraft_exe(r"C:\Program Files\Mozilla Firefox\firefox.exe")
     assert not is_photocraft_exe(None)
 

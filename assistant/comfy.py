@@ -16,9 +16,12 @@ from typing import Callable
 import websocket
 from PIL import Image
 
-COMFY_DIR = r"H:\AI\ComfyUI"
-LOG_DIR = r"H:\AI\logs"
-OUTPUT_DIR = r"H:\AI\outputs"
+from .config import PATHS
+
+COMFY_DIR = str(PATHS.comfy)
+LOG_DIR = str(PATHS.logs)
+OUTPUT_DIR = str(PATHS.outputs)
+COMFY_LOG = str(PATHS.logs / "comfyui.log")
 
 
 class ComfyUnavailable(RuntimeError):
@@ -65,7 +68,7 @@ class ComfyClient:
             if self.alive():
                 return
             time.sleep(1)
-        raise ComfyUnavailable("ComfyUI ne répond pas (voir H:\\AI\\logs\\comfyui.log)")
+        raise ComfyUnavailable(f"ComfyUI ne répond pas (voir {COMFY_LOG})")
 
     # ---- api ------------------------------------------------------------------
     def _json(self, path, data=None):
@@ -113,7 +116,7 @@ class ComfyClient:
         try:
             return self._run(prompt, on_progress)
         except (websocket.WebSocketException, OSError) as e:  # ComfyUI died or was closed mid-run
-            raise ComfyUnavailable(r"La connexion à ComfyUI a été perdue (voir H:\AI\logs\comfyui.log)") from e
+            raise ComfyUnavailable(f"La connexion à ComfyUI a été perdue (voir {COMFY_LOG})") from e
 
     def _run(self, prompt, on_progress):
         ws = websocket.create_connection(f"{self.url.replace('http', 'ws', 1)}/ws?clientId={self.client_id}",

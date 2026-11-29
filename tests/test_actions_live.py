@@ -5,12 +5,13 @@ import pytest
 
 from assistant.actions import Actions
 from assistant.comfy import ComfyClient
+from assistant.config import PATHS
 from assistant.geometry import expand_preset
 from assistant.pc import BRIDGE_DIR, PhotoCraft
 
 pytestmark = pytest.mark.live
 FIX = Path(__file__).parent / "fixtures" / "cat.png"
-CHECKS = Path(r"H:\AI\outputs\checks")
+CHECKS = PATHS.outputs / "checks"
 
 
 def _open(pc, name):

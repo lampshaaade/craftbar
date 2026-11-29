@@ -4,6 +4,7 @@ import pytest
 from PIL import Image
 
 from assistant import prompts, workflows
+from assistant.config import PATHS
 
 FILL_TXT = ("In the masked area, add: un voilier. Match the lighting, perspective, colours and grain "
             "of the surrounding image.")
@@ -95,7 +96,7 @@ def test_live_each_workflow_runs(name):
         assert out[0].size == (1024, 768)
     else:
         assert out[0].size[0] >= 512
-        out[0].save(Path(r"H:\AI\outputs") / "live_fill_check.png")
+        out[0].save(PATHS.outputs / "live_fill_check.png")
 
 
 def test_background_prompt_is_an_edit_instruction():
