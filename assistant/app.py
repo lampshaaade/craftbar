@@ -25,6 +25,7 @@ W = ctypes.wintypes
 user32 = ctypes.WinDLL("user32", use_last_error=True)
 user32.SetWindowPos.argtypes = [W.HWND, W.HWND, ctypes.c_int, ctypes.c_int, ctypes.c_int, ctypes.c_int, ctypes.c_uint]
 user32.ShowWindow.argtypes = [W.HWND, ctypes.c_int]
+user32.IsWindowVisible.argtypes = [W.HWND]
 user32.GetWindowRect.argtypes = [W.HWND, ctypes.POINTER(W.RECT)]
 user32.FindWindowW.argtypes = [W.LPCWSTR, W.LPCWSTR]
 user32.FindWindowW.restype = W.HWND
@@ -88,11 +89,16 @@ class App:
 
     def _show(self, on: bool):
         h = self._hwnd()
-        if h and on != self.shown:
+        if not h:
+            return
+        # the window's real state decides, not what we last did: resizing a hidden window can show it
+        # again behind our back, and the bar then stayed frozen on its last display
+        if on != bool(user32.IsWindowVisible(h)):
             user32.ShowWindow(h, SW_SHOWNOACTIVATE if on else SW_HIDE)
             if on:
                 user32.SetWindowPos(h, HWND_TOPMOST, 0, 0, 0, 0, SWP_NOSIZE | SWP_NOACTIVATE | 0x0002)
-            self.shown = on
+                self.pushed = None   # what it shows may be stale: push the real state now
+        self.shown = on
 
     def _move(self, pos):
         h = self._hwnd()
@@ -248,6 +254,8 @@ class Api:
         a = self._app
         if a.window:
             a.window.resize(int(w), int(h))
+            if not a.shown and a._hwnd():   # resizing must not reveal a bar that is meant to be hidden
+                user32.ShowWindow(a._hwnd(), SW_HIDE)
 
     def dragged(self):
         """The grip was grabbed: follow the window for a few seconds, then keep it there."""

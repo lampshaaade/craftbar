@@ -230,3 +230,51 @@ def test_variants_only_show_while_their_layer_is_selected():
     app.tick()
     assert sent[-1]["mode"] != "result"
     assert s in app.sessions                                        # kept for later
+
+
+class FakeUser32:
+    def __init__(self, visible):
+        self.visible = visible
+        self.calls = []
+
+    def IsWindowVisible(self, h):
+        return self.visible
+
+    def ShowWindow(self, h, cmd):
+        self.calls.append(cmd)
+        self.visible = cmd != 0
+
+    def SetWindowPos(self, *a):
+        pass
+
+
+def test_a_window_shown_behind_the_apps_back_is_hidden_again(monkeypatch):
+    """Resizing the hidden bar can show it again without the app knowing: the bar then stayed frozen
+    on its last display (e.g. 'Extension 3/3'). The window's real visibility decides."""
+    import assistant.app as appmod
+    fake = FakeUser32(visible=True)
+    monkeypatch.setattr(appmod, "user32", fake)
+    app = App()
+    app.hwnd = 1
+    app.shown = False                           # the app believes it hid the bar
+    st = _st([1])
+    st.foreground = False                       # PhotoCraft is not in front: the bar must be hidden
+    app.poll_pc = _poll(lambda: st)
+    app.tick()
+    assert fake.visible is False
+
+
+def test_resize_does_not_reveal_a_hidden_bar(monkeypatch):
+    import assistant.app as appmod
+    fake = FakeUser32(visible=False)
+    monkeypatch.setattr(appmod, "user32", fake)
+    app = App()
+    app.hwnd = 1
+    app.shown = False
+
+    class Win:
+        def resize(self, w, h):
+            fake.visible = True                 # what pywebview's resize does to a hidden window
+    app.window = Win()
+    Api(app).resize(300, 48)
+    assert fake.visible is False
