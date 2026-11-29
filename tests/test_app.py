@@ -1,5 +1,16 @@
+import pytest
+
 from craftbar.app import Api, App
 from craftbar.pc import DocState
+
+
+@pytest.fixture(autouse=True)
+def _tutorial_seen(tmp_path, monkeypatch):
+    """Tests never touch the user's settings and never open the tutorial unless they ask for it."""
+    import craftbar.app as appmod
+    path = tmp_path / "craftbar_settings.json"
+    path.write_text('{"tutorial_done": true}', encoding="utf-8")
+    monkeypatch.setattr(appmod, "SETTINGS", path)
 
 
 def _st(layers):
@@ -370,3 +381,88 @@ def test_update_now_failure_keeps_the_bar(monkeypatch):
     app.run_action = lambda fn, *a, **k: out.append(fn(progress=lambda f, l: None))
     Api(app).update_now()
     assert closed == [] and out[0].ok is False and "Téléchargement" in out[0].message_fr
+
+
+# ---- first-launch tutorial ---------------------------------------------------------------------
+def _count_tutorial(app, monkeypatch):
+    calls = []
+    monkeypatch.setattr(app, "open_tutorial", lambda: calls.append(1))
+    return calls
+
+
+def _fresh_settings(tmp_path, monkeypatch):
+    import craftbar.app as appmod
+    path = tmp_path / "first_run.json"          # no tutorial_done: a first launch
+    monkeypatch.setattr(appmod, "SETTINGS", path)
+    return path
+
+
+def test_tutorial_opens_once_on_first_launch(tmp_path, monkeypatch):
+    _fresh_settings(tmp_path, monkeypatch)
+    app = App()
+    calls = _count_tutorial(app, monkeypatch)
+    app.poll_pc = _poll(lambda: _st([1]))
+    app.tick()
+    app.tick()
+    assert calls == [1]
+
+
+def test_tutorial_waits_for_photocraft_in_front(tmp_path, monkeypatch):
+    _fresh_settings(tmp_path, monkeypatch)
+    app = App()
+    calls = _count_tutorial(app, monkeypatch)
+
+    def behind():
+        st = _st([1])
+        st.foreground = False
+        return st
+    app.poll_pc = _poll(behind)
+    app.tick()
+    app.tick()
+    assert calls == []
+    app.poll_pc = _poll(lambda: _st([1]))
+    app.tick()
+    assert calls == [1]
+
+
+def test_tutorial_not_shown_again_once_done(tmp_path, monkeypatch):
+    path = _fresh_settings(tmp_path, monkeypatch)
+    path.write_text('{"tutorial_done": true}', encoding="utf-8")
+    app = App()
+    calls = _count_tutorial(app, monkeypatch)
+    app.poll_pc = _poll(lambda: _st([1]))
+    app.tick()
+    assert calls == []
+
+
+def test_menu_reopens_the_tutorial(monkeypatch):
+    app = App()                                  # tutorial_done is already saved (fixture)
+    calls = _count_tutorial(app, monkeypatch)
+    Api(app).show_tutorial()
+    assert calls == [1]
+
+
+def test_tutorial_done_is_saved_and_closes_the_window(monkeypatch):
+    import craftbar.app as appmod
+    app = App()
+    appmod._save_settings(tutorial_done=False)
+    closed = []
+    app.tutorial = type("W", (), {"destroy": lambda self: closed.append(1)})()
+    Api(app).tutorial_done()
+    assert appmod._load_settings()["tutorial_done"] is True and closed == [1]
+
+
+def test_only_one_tutorial_window_at_a_time(monkeypatch):
+    import craftbar.app as appmod
+    app = App()
+    made = []
+    monkeypatch.setattr(appmod.webview, "create_window", lambda *a, **k: made.append(a) or object())
+    monkeypatch.setattr(appmod.threading, "Thread", lambda *a, **k: type("T", (), {"start": lambda self: None})())
+    app.open_tutorial()
+    app.open_tutorial()
+    assert len(made) == 1 and made[0][0] == "CraftBar · Tutoriel"
+
+
+def test_centred_on_the_owner_window():
+    import craftbar.app as appmod
+    assert appmod.centered((100, 100, 1100, 900), (560, 440)) == (320, 280)

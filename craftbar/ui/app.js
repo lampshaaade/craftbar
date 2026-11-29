@@ -120,6 +120,7 @@ document.addEventListener("click", (e) => {
   if (act === "menu") { $("#harmo").hidden = true; $("#menu").hidden = !$("#menu").hidden; return render(); }
   if (act === "harmo") { $("#menu").hidden = true; $("#harmo").hidden = !$("#harmo").hidden; return render(); }
   if (act === "update_now") { $("#menu").hidden = true; fit(); return api().update_now(); }
+  if (act === "show_tutorial") { $("#menu").hidden = true; fit(); return api().show_tutorial(); }
   if (act === "close") return closePrompt();
   if (act === "prev") return api().variation(-1);
   if (act === "next") return api().variation(1);

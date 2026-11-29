@@ -22,6 +22,9 @@ from .pc import PhotoCraft, PhotoCraftUnavailable, _foreground_pid, _photocraft_
 
 log = logging.getLogger("barre")
 UI = Path(__file__).parent / "ui" / "index.html"
+TUTORIAL_UI = Path(__file__).parent / "ui" / "tutorial.html"
+TUTORIAL_TITLE = "CraftBar · Tutoriel"
+TUTORIAL_SIZE = (560, 440)
 # Private user32 with explicit prototypes (do not touch ctypes.windll.user32, pywebview uses it).
 W = ctypes.wintypes
 user32 = ctypes.WinDLL("user32", use_last_error=True)
@@ -38,6 +41,11 @@ HWND_TOPMOST = W.HWND(-1)
 HWND_NOTOPMOST = W.HWND(-2)
 GWLP_HWNDPARENT = -8
 SWP_NOSIZE, SWP_NOACTIVATE, SWP_NOZORDER = 0x0001, 0x0010, 0x0004
+
+
+def centered(rect, size):
+    """Top-left corner that centres a window of `size` on `rect` (left, top, right, bottom)."""
+    return (rect[0] + (rect[2] - rect[0] - size[0]) // 2, rect[1] + (rect[3] - rect[1] - size[1]) // 2)
 
 
 def photocraft_in_front() -> bool:
@@ -75,6 +83,10 @@ class App:
         self.pushed_at = 0.0
         self.sessions = []        # every generated layer's variants, to come back to them later
         self.dismissed = None     # layer whose variants the user closed (✕) while it stays selected
+        self.tutorial = None      # the tutorial window while it is open
+        self.tutorial_tried = False
+        self._tutorial_lock = threading.Lock()
+        self.api = None
         self._js_lock = threading.Lock()  # one message at a time, delivered in the order sent
 
     # ---- window helpers ------------------------------------------------------
@@ -160,6 +172,7 @@ class App:
         was_busy = self.busy or time.time() < self.busy_until
         st = self.poll_pc.state()
         self._attach()
+        self.maybe_show_tutorial(st)
         if st and os.environ.get("CRAFTBAR_ALWAYS_SHOW"):  # checks/screenshots from a background shell
             st.foreground = True
         self.state = st
@@ -211,6 +224,62 @@ class App:
             self.pushed = payload
             self.pushed_at = time.time()
             self.js(payload)
+
+    # ---- tutorial ----------------------------------------------------------------
+    def maybe_show_tutorial(self, st):
+        """First launch: show the tutorial once, as soon as PhotoCraft is in front."""
+        if self.tutorial_tried or not (st and st.foreground):
+            return
+        self.tutorial_tried = True
+        if not _load_settings().get("tutorial_done"):
+            self.open_tutorial()
+
+    def open_tutorial(self):
+        """Create the tutorial window (or bring the open one forward): owned by PhotoCraft's window like the
+        bar, centred on it; the bar stays usable meanwhile."""
+        with self._tutorial_lock:
+            if self.tutorial is not None:
+                try:
+                    h = user32.FindWindowW(None, TUTORIAL_TITLE)
+                    if h:
+                        user32.ShowWindow(h, 9)   # SW_RESTORE
+                except Exception:
+                    pass
+                return
+            win = webview.create_window(
+                TUTORIAL_TITLE, str(TUTORIAL_UI), js_api=self.api or Api(self), width=TUTORIAL_SIZE[0],
+                height=TUTORIAL_SIZE[1], frameless=True, on_top=False, resizable=False, hidden=True,
+                background_color="#2b2b2b", easy_drag=False, focus=True,
+            )
+            self.tutorial = win
+        threading.Thread(target=self._place_tutorial, args=(win,), daemon=True).start()
+
+    def _place_tutorial(self, win):
+        try:
+            try:
+                win.events.closed += lambda *a: setattr(self, "tutorial", None)
+                win.events.loaded.wait(15)
+            except Exception:
+                pass
+            try:
+                h = int(win.native.Handle.ToInt64())
+            except Exception:
+                h = user32.FindWindowW(None, TUTORIAL_TITLE)
+            if not h:
+                return
+            owner = photocraft_hwnd()
+            if owner:
+                user32.SetWindowLongPtrW(h, GWLP_HWNDPARENT, owner)
+            pref = ctypes.c_int(2)
+            ctypes.windll.dwmapi.DwmSetWindowAttribute(h, 33, ctypes.byref(pref), 4)
+            r, me = W.RECT(), W.RECT()
+            if owner and user32.GetWindowRect(owner, ctypes.byref(r)):
+                user32.GetWindowRect(h, ctypes.byref(me))
+                x, y = centered((r.left, r.top, r.right, r.bottom), (me.right - me.left, me.bottom - me.top))
+                user32.SetWindowPos(h, None, x, y, 0, 0, SWP_NOSIZE | SWP_NOZORDER)
+            user32.ShowWindow(h, 5)   # SW_SHOW
+        except Exception:
+            log.exception("tutorial window")
 
     # ---- update check ----------------------------------------------------------
     def check_update_once(self):
@@ -425,6 +494,17 @@ class Api:
     def hide(self):
         self._app.hidden_by_user = True
 
+    def show_tutorial(self):
+        self._app.open_tutorial()
+
+    def tutorial_done(self):
+        """Closing the tutorial (end or "Passer") counts as seen."""
+        a = self._app
+        _save_settings(tutorial_done=True)
+        win, a.tutorial = a.tutorial, None
+        if win is not None:
+            win.destroy()
+
     def update_now(self):
         """Download the latest installer and run it (/UPDATE); the bar closes, the installer relaunches it."""
         a = self._app
@@ -478,6 +558,7 @@ def main():
         logging.basicConfig(level=logging.DEBUG, filename=str(PATHS.logs / "craftbar.log"))
     app = App()
     api = Api(app)
+    app.api = api
     app.window = webview.create_window(
         "CraftBar", str(UI), js_api=api, width=BAR_SIZE[0], height=BAR_SIZE[1],
         frameless=True, on_top=False, transparent=False, resizable=False, hidden=True, min_size=(100, 40),
