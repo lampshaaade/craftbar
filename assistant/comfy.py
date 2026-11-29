@@ -94,6 +94,16 @@ class ComfyClient:
             raise ComfyUnavailable("ComfyUI ne répond pas") from e
         return f"{r['subfolder']}/{r['name']}" if r.get("subfolder") else r["name"]
 
+    def make_room(self, gb: float) -> None:
+        """Unload ComfyUI's cached models when less than `gb` of VRAM is free: a big job that does not
+        fit spills into shared system memory on Windows and runs ~10x slower."""
+        try:
+            dev = self._json("/system_stats")["devices"][0]
+        except (ComfyError, ComfyUnavailable, KeyError, IndexError, TypeError):
+            return
+        if dev.get("vram_free", 0) < gb * 1e9:
+            self._json("/free", {"unload_models": True, "free_memory": True})
+
     def run(self, prompt: dict, on_progress: Callable[[float], None] | None = None) -> list[Image.Image]:
         try:
             return self._run(prompt, on_progress)
@@ -113,7 +123,9 @@ class ComfyClient:
                 t, d = m.get("type"), m.get("data", {})
                 if d.get("prompt_id") not in (None, pid):
                     continue
-                if t == "progress" and on_progress and d.get("max"):
+                if t == "execution_start" and on_progress:
+                    on_progress(0.0)   # queued -> working: the bar shows the step's own label
+                elif t == "progress" and on_progress and d.get("max"):
                     on_progress(d["value"] / d["max"])
                 elif t == "execution_error":
                     raise ComfyError(f"{d.get('node_type')}: {d.get('exception_message', '').strip()}")

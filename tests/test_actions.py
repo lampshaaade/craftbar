@@ -74,6 +74,9 @@ class FakePC:
 
 
 class FakeComfy:
+    def make_room(self, gb):
+        self.made_room = gb
+
     def __init__(self, mask_value=255):
         self.mask_value = mask_value
         self.prompts = []

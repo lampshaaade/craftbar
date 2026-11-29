@@ -68,3 +68,55 @@ def test_lost_websocket_is_reported_as_comfy_unavailable(monkeypatch):
     monkeypatch.setattr(c, "_json", lambda path, data=None: {"prompt_id": "p"})
     with pytest.raises(ComfyUnavailable):
         c.run({})
+
+
+def _scripted(monkeypatch, msgs, history=None):
+    import json as _json
+    import assistant.comfy as cm
+
+    class WS:
+        def __init__(self):
+            self.q = [_json.dumps(m) for m in msgs]
+
+        def recv(self):
+            return self.q.pop(0)
+
+        def close(self):
+            pass
+
+    monkeypatch.setattr(cm.websocket, "create_connection", lambda *a, **k: WS())
+    c = ComfyClient(autostart=False)
+    calls = []
+
+    def fake_json(path, data=None):
+        calls.append((path, data))
+        if path == "/prompt":
+            return {"prompt_id": "p"}
+        if path.startswith("/history"):
+            return {"p": {"status": {"status_str": "success"}, "outputs": {}}}
+        if path == "/system_stats":
+            return history
+        return {}
+    monkeypatch.setattr(c, "_json", fake_json)
+    return c, calls
+
+
+def test_run_reports_when_the_work_actually_starts(monkeypatch):
+    """Nodes without a percentage (matting) must still move the bar off 'Démarrage de l'IA'."""
+    c, _ = _scripted(monkeypatch, [{"type": "execution_start", "data": {"prompt_id": "p"}},
+                                   {"type": "executing", "data": {"prompt_id": "p", "node": "3"}},
+                                   {"type": "execution_success", "data": {"prompt_id": "p"}}])
+    seen = []
+    c.run({"1": {}}, on_progress=seen.append)
+    assert seen and seen[0] == 0.0
+
+
+def test_make_room_unloads_models_only_when_vram_is_short(monkeypatch):
+    stats = {"devices": [{"vram_free": 1.5e9, "vram_total": 10e9}]}
+    c, calls = _scripted(monkeypatch, [], history=stats)
+    c.make_room(4)
+    assert ("/free", {"unload_models": True, "free_memory": True}) in calls
+    stats["devices"][0]["vram_free"] = 6e9
+    calls.clear()
+    c.make_room(4)
+    assert not any(p == "/free" for p, _ in calls)
