@@ -1,0 +1,120 @@
+{
+  "version": "0.1.0",
+  "min_installer": 1,
+  "components": [
+    {
+      "id": "craftbar",
+      "label": "CraftBar",
+      "kind": "code",
+      "url": "https://github.com/lampshaaade/craftbar/releases/download/v0.1.0/craftbar-0.1.0.zip",
+      "size": 0,
+      "sha256": "",
+      "dest": "CraftBar"
+    },
+    {
+      "id": "comfyui",
+      "label": "ComfyUI 0.46.0",
+      "kind": "7z",
+      "url": "https://github.com/Comfy-Org/ComfyUI/releases/download/v0.46.0/ComfyUI_windows_portable_nvidia.7z",
+      "size": 2085169944,
+      "sha256": "6a5255c7ec01fdc54bdbd8e4507073cf6acda2fbeea74ae1829a50681af5fac6",
+      "dest": "ComfyUI",
+      "marker": "python_embeded\\python.exe"
+    },
+    {
+      "id": "photocraft",
+      "label": "PhotoCraft 0.23.1",
+      "kind": "zip",
+      "url": "https://github.com/storytold/photocraft/releases/download/v0.23.1/photocraft-0.23.1-windows-x64-portable.zip",
+      "size": 143135209,
+      "sha256": "6317e764ecfa804227c38079311bea489283ab383ef040c81ef2fd6d86bd60b1",
+      "dest": "PhotoCraft",
+      "marker": "photocraft.exe",
+      "app": "photocraft"
+    },
+    {
+      "id": "qwen-diffusion",
+      "label": "Qwen-Image 2.1 (image)",
+      "kind": "file",
+      "url": "https://huggingface.co/Comfy-Org/Qwen-Image-2.1/resolve/main/diffusion_models/qwen_image_2.1_turbo_int8_convrot.safetensors",
+      "size": 7256787829,
+      "sha256": "8144a0182964aa8403ad6dbc011db837304167d235161b9aabaa8532e967314c",
+      "dest": "models\\diffusion_models\\qwen_image_2.1_turbo_int8_convrot.safetensors"
+    },
+    {
+      "id": "qwen-text",
+      "label": "Qwen-Image 2.1 (texte)",
+      "kind": "file",
+      "url": "https://huggingface.co/Comfy-Org/Qwen-Image-2.1/resolve/main/text_encoders/qwen3vl_8b_int8_convrot.safetensors",
+      "size": 9350798360,
+      "sha256": "8bfd0f6e12abf2d2d697ecc888e5e90b0d6741d6708f05799f53afa560452e8f",
+      "dest": "models\\text_encoders\\qwen3vl_8b_int8_convrot.safetensors"
+    },
+    {
+      "id": "qwen-vae",
+      "label": "Qwen-Image 2.1 (VAE)",
+      "kind": "file",
+      "url": "https://huggingface.co/Comfy-Org/Qwen-Image-2.1/resolve/main/vae/qwen_image_2.1_vae_bf16.safetensors",
+      "size": 675509688,
+      "sha256": "bb21f7473051e1ac368515dd3f2e15cd44d7a11748ee8823e1ddca3e4876b7c9",
+      "dest": "models\\vae\\qwen_image_2.1_vae_bf16.safetensors"
+    },
+    {
+      "id": "birefnet-hr",
+      "label": "BiRefNet HR",
+      "kind": "file",
+      "url": "https://huggingface.co/ZhengPeng7/BiRefNet_HR-matting/resolve/main/model.safetensors",
+      "size": 444473596,
+      "sha256": "a5a4de698739ea5e0e8bbab28e1b293dde95092b87a442d566cbc585c53cef55",
+      "dest": "models\\background_removal\\birefnet_hr_matting.safetensors"
+    },
+    {
+      "id": "sam",
+      "label": "SAM 3.1",
+      "kind": "file",
+      "url": "https://huggingface.co/Comfy-Org/sam3.1/resolve/main/checkpoints/sam3.1_multiplex_fp16.safetensors",
+      "size": 1745546848,
+      "sha256": "9ba99c92703c2e8b4f47de2d34a539bb8e18923049e238b780d70dbe6368eb03",
+      "dest": "models\\checkpoints\\sam3.1_multiplex_fp16.safetensors"
+    },
+    {
+      "id": "lama",
+      "label": "LaMa",
+      "kind": "file",
+      "url": "https://github.com/Sanster/models/releases/download/add_big_lama/big-lama.pt",
+      "size": 205669692,
+      "sha256": "344c77bbcb158f17dd143070d1e789f38a66c04202311ae3a258ef66667a9ea9",
+      "dest": "models\\inpaint\\big-lama.pt"
+    },
+    {
+      "id": "vitmatte-config",
+      "label": "ViTMatte (config)",
+      "kind": "file",
+      "optional": "vitmatte",
+      "url": "https://huggingface.co/hustvl/vitmatte-base-composition-1k/resolve/main/config.json",
+      "size": 783,
+      "sha256": "67d70e8cbd850adfde5714af6e1b4078cd266b8867a362cdf6023f1f9e045634",
+      "dest": "models\\vitmatte\\vitmatte-base-composition-1k\\config.json"
+    },
+    {
+      "id": "vitmatte-preprocessor",
+      "label": "ViTMatte (préprocesseur)",
+      "kind": "file",
+      "optional": "vitmatte",
+      "url": "https://huggingface.co/hustvl/vitmatte-base-composition-1k/resolve/main/preprocessor_config.json",
+      "size": 284,
+      "sha256": "0db558038b96a3f5c97e46d4ec8966fcc479e9aa58a391bca60b5094a5f7fee0",
+      "dest": "models\\vitmatte\\vitmatte-base-composition-1k\\preprocessor_config.json"
+    },
+    {
+      "id": "vitmatte-model",
+      "label": "ViTMatte (modèle)",
+      "kind": "file",
+      "optional": "vitmatte",
+      "url": "https://huggingface.co/hustvl/vitmatte-base-composition-1k/resolve/main/pytorch_model.bin",
+      "size": 386836309,
+      "sha256": "b2521bcc4b719fb24611c39605b6642162fd7502e69b3cc846506ca921757b41",
+      "dest": "models\\vitmatte\\vitmatte-base-composition-1k\\pytorch_model.bin"
+    }
+  ]
+}
