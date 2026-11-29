@@ -25,6 +25,7 @@ def _env():
         str(Path(os.environ.get("ProgramFiles", r"C:\Program Files")) / "WindowsPowerShell" / "Modules"),
         str(system / "System32" / "WindowsPowerShell" / "v1.0" / "Modules"),
     ])
+    env["CRAFTBAR_RETRY_DELAYS"] = "0,0,0"   # keep the automatic retries, without the back-off
     return env
 
 
@@ -50,10 +51,10 @@ def read_progress(path):
     return progress, items
 
 
-def run_engine(root, manifest, *args):
+def run_engine(root, manifest, *args, timeout=60):
     """Run the engine to completion -> (exit_code, progress: dict, items: list[(id, label, state)])."""
     proc = subprocess.run(_command(root, manifest, *args), env=_env(), capture_output=True,
-                          text=True, timeout=60)
+                          text=True, errors="replace", timeout=timeout)
     path = progress_path(root)
     if not path.exists():
         raise AssertionError(f"no progress file; stdout={proc.stdout!r} stderr={proc.stderr!r}")
@@ -113,19 +114,227 @@ def test_resumes_after_a_dropped_connection(tmp_path):
         root = tmp_path / "D"
         manifest = write_manifest(tmp_path, [file_component("big", f"{base}/big.bin", data, r"models\big.bin")])
         code, progress, items = run_engine(root, manifest)
-        assert code == 1, progress
-        assert progress["state"] == "error"
-        assert items[0][2] == "error"
-        part = root / "models" / "big.bin.part"
-        assert part.stat().st_size == 40_000
-        code, progress, items = run_engine(root, manifest)
         log = list(stop.log)
     finally:
         stop()
     assert code == 0, progress
     assert (root / "models" / "big.bin").read_bytes() == data
-    assert ("GET", "/big.bin", "bytes=40000-") in log
+    assert log == [("GET", "/big.bin", None), ("GET", "/big.bin", "bytes=40000-")]
     assert items[0][2] == "done"
+
+
+def test_gives_up_after_the_retries_and_keeps_the_part(tmp_path):
+    data = payload(100_000)
+    base, stop = serve({"big.bin": data}, drop_after=10_000, drop_always=True)
+    try:
+        root = tmp_path / "D"
+        manifest = write_manifest(tmp_path, [file_component("big", f"{base}/big.bin", data, r"models\big.bin")])
+        code, progress, items = run_engine(root, manifest)
+        log = list(stop.log)
+    finally:
+        stop()
+    assert code == 1, progress
+    assert progress["state"] == "error"
+    assert items[0][2] == "error"
+    # first try + 3 retries, each one resuming from the .part
+    assert [r[2] for r in log] == [None, "bytes=10000-", "bytes=20000-", "bytes=30000-"]
+    assert (root / "models" / "big.bin.part").stat().st_size == 40_000
+    assert not (root / "models" / "big.bin").exists()
+
+
+def test_server_error_is_retried(tmp_path):
+    data = payload(3_000)
+    base, stop = serve({"a.bin": data}, fail=503, fail_times=1)
+    try:
+        root = tmp_path / "D"
+        manifest = write_manifest(tmp_path, [file_component("a", f"{base}/a.bin", data, r"models\a.bin")])
+        code, progress, _ = run_engine(root, manifest)
+        log = list(stop.log)
+    finally:
+        stop()
+    assert code == 0, progress
+    assert len(log) == 2
+    assert (root / "models" / "a.bin").read_bytes() == data
+
+
+@pytest.mark.parametrize("lang, words", [(None, ["échec", "a.bin", "404"]), ("en", ["failed", "a.bin", "404"])])
+def test_http_error_gives_a_clear_message(tmp_path, lang, words):
+    data = payload(3_000)
+    base, stop = serve({"a.bin": data}, fail=404)
+    try:
+        root = tmp_path / "D"
+        manifest = write_manifest(tmp_path, [file_component("a", f"{base}/a.bin", data, r"models\a.bin")])
+        args = ["-Lang", lang] if lang else []
+        code, progress, items = run_engine(root, manifest, *args)
+        log = list(stop.log)
+    finally:
+        stop()
+    assert code == 1
+    assert progress["state"] == "error"
+    for word in words:
+        assert word in progress["message"].lower()
+    assert len(log) == 1   # a 4xx is not retried
+    assert items[0][2] == "error"
+
+
+def test_server_ignoring_range_restarts_cleanly(tmp_path):
+    data = payload(50_000)
+    base, stop = serve({"a.bin": data}, ignore_range=True)
+    try:
+        root = tmp_path / "D"
+        (root / "models").mkdir(parents=True)
+        (root / "models" / "a.bin.part").write_bytes(data[:20_000])
+        manifest = write_manifest(tmp_path, [file_component("a", f"{base}/a.bin", data, r"models\a.bin")])
+        code, progress, _ = run_engine(root, manifest)
+        log = list(stop.log)
+    finally:
+        stop()
+    assert code == 0, progress
+    assert log == [("GET", "/a.bin", "bytes=20000-")]
+    assert (root / "models" / "a.bin").read_bytes() == data
+
+
+def test_oversized_part_is_deleted_and_restarted(tmp_path):
+    data = payload(10_000)
+    base, stop = serve({"a.bin": data})
+    try:
+        root = tmp_path / "D"
+        (root / "models").mkdir(parents=True)
+        (root / "models" / "a.bin.part").write_bytes(payload(15_000, seed=9))
+        manifest = write_manifest(tmp_path, [file_component("a", f"{base}/a.bin", data, r"models\a.bin")])
+        code, progress, _ = run_engine(root, manifest)
+        log = list(stop.log)
+    finally:
+        stop()
+    assert code == 0, progress
+    assert log == [("GET", "/a.bin", None)]
+    assert (root / "models" / "a.bin").read_bytes() == data
+
+
+def _unknown_size(component):
+    component["size"] = 0
+    component["sha256"] = ""
+    return component
+
+
+def test_416_restarts_the_download(tmp_path):
+    # Unknown size (like the code zip): a stale .part as long as the file gets a 416.
+    data = payload(10_000)
+    base, stop = serve({"a.bin": data})
+    try:
+        root = tmp_path / "D"
+        (root / "models").mkdir(parents=True)
+        (root / "models" / "a.bin.part").write_bytes(payload(10_000, seed=5))
+        manifest = write_manifest(tmp_path, [_unknown_size(
+            file_component("a", f"{base}/a.bin", data, r"models\a.bin"))])
+        code, progress, _ = run_engine(root, manifest)
+        log = list(stop.log)
+    finally:
+        stop()
+    assert code == 0, progress
+    assert log == [("GET", "/a.bin", "bytes=10000-"), ("GET", "/a.bin", None)]
+    assert (root / "models" / "a.bin").read_bytes() == data
+
+
+def test_unknown_size_download_is_checked_against_content_length(tmp_path):
+    data = payload(50_000)
+    base, stop = serve({"a.bin": data}, drop_after=10_000, drop_always=True)
+    try:
+        root = tmp_path / "D"
+        manifest = write_manifest(tmp_path, [_unknown_size(
+            file_component("a", f"{base}/a.bin", data, r"models\a.bin"))])
+        code, progress, _ = run_engine(root, manifest)
+    finally:
+        stop()
+    assert code == 1, progress
+    assert not (root / "models" / "a.bin").exists()
+    assert (root / "models" / "a.bin.part").stat().st_size == 40_000
+
+
+def test_unknown_size_download_resumes(tmp_path):
+    data = payload(50_000)
+    base, stop = serve({"a.bin": data}, drop_after=10_000)
+    try:
+        root = tmp_path / "D"
+        manifest = write_manifest(tmp_path, [_unknown_size(
+            file_component("a", f"{base}/a.bin", data, r"models\a.bin"))])
+        code, progress, _ = run_engine(root, manifest)
+        log = list(stop.log)
+    finally:
+        stop()
+    assert code == 0, progress
+    assert log == [("GET", "/a.bin", None), ("GET", "/a.bin", "bytes=10000-")]
+    assert (root / "models" / "a.bin").read_bytes() == data
+
+
+def test_cancel_during_checksum(tmp_path):
+    size = 400 * 1024 * 1024
+    root = tmp_path / "D"
+    (root / "models").mkdir(parents=True)
+    part = root / "models" / "zero.bin.part"
+    with open(part, "wb") as f:
+        f.truncate(size)   # already complete: no download, straight to the SHA-256
+    h = hashlib.sha256()
+    block = bytes(1 << 20)
+    for _ in range(size >> 20):
+        h.update(block)
+    comp = {"id": "zero", "label": "Zéro", "kind": "file", "url": "http://127.0.0.1:1/zero.bin",
+            "size": size, "sha256": h.hexdigest(), "dest": r"models\zero.bin"}
+    manifest = write_manifest(tmp_path, [comp])
+    path = progress_path(root)
+    proc = subprocess.Popen(_command(root, manifest), env=_env(), stdout=subprocess.PIPE, stderr=subprocess.PIPE)
+    deadline = time.monotonic() + 20
+    seen = False
+    while time.monotonic() < deadline and proc.poll() is None:
+        try:
+            progress, _ = read_progress(path)
+            if progress.get("step") == "zero" and progress.get("file") == "Vérification…":
+                seen = True
+                break
+        except (OSError, ValueError):
+            pass
+        time.sleep(0.01)
+    Path(str(path) + ".cancel").write_text("", encoding="utf-8")
+    code = proc.wait(timeout=30)
+    progress, _ = read_progress(path)
+    assert seen
+    assert code == 2, progress
+    assert progress["state"] == "cancelled"
+    assert part.exists()
+    assert not (root / "models" / "zero.bin").exists()
+
+
+def test_unwritable_progress_file_is_logged(tmp_path):
+    root = tmp_path / "D"
+    manifest = write_manifest(tmp_path, [])
+    code, _, _ = run_engine(root, manifest)
+    assert code == 0
+    with open(progress_path(root), "r+b"):   # no FILE_SHARE_DELETE: the engine cannot replace it
+        proc = subprocess.run(_command(root, manifest), env=_env(), capture_output=True, text=True,
+                              timeout=60)
+    assert proc.returncode == 0
+    log = (root / "logs" / "install.log").read_text(encoding="utf-8")
+    assert "progress file" in log.lower()
+
+
+@pytest.mark.parametrize("lang, prefix", [(None, "Erreur pendant « Fichier x » : "),
+                                          ("en", "Error while installing “Fichier x”: ")])
+def test_unexpected_error_names_the_component(tmp_path, lang, prefix):
+    data = payload(1_000)
+    base, stop = serve({"x.bin": data})
+    try:
+        root = tmp_path / "D"
+        (root / "models" / "x.bin").mkdir(parents=True)   # a folder where the file should go
+        (root / "models" / "x.bin" / "keep.txt").write_text("keep", encoding="utf-8")
+        manifest = write_manifest(tmp_path, [file_component("x", f"{base}/x.bin", data, r"models\x.bin")])
+        args = ["-Lang", lang] if lang else []
+        code, progress, _ = run_engine(root, manifest, *args)
+    finally:
+        stop()
+    assert code == 1
+    assert progress["message"].startswith(prefix), progress["message"]
+    assert len(progress["message"]) > len(prefix)
+    assert (root / "models" / "x.bin" / "keep.txt").exists()
 
 
 def test_bad_checksum_is_reported_and_removed(tmp_path):

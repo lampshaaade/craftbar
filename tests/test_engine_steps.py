@@ -1,0 +1,390 @@
+"""Install-engine steps: code, Python environment, ComfyUI (+ configuration), PhotoCraft, models."""
+import hashlib
+import io
+import json
+import os
+import shutil
+import subprocess
+import sys
+import time
+import zipfile
+from pathlib import Path
+
+import pytest
+
+from tests.engine_server import serve
+from tests.test_engine import ROOT, payload, run_engine, write_manifest
+
+pytestmark = pytest.mark.skipif(os.name != "nt", reason="Windows PowerShell 5.1 only")
+
+SEVEN_ZIP = ROOT / "installer" / "bin" / "7zr.exe"
+needs_7zr = pytest.mark.skipif(not SEVEN_ZIP.exists(),
+                               reason="installer\\bin\\7zr.exe missing (https://www.7-zip.org/a/7zr.exe)")
+
+
+def make_zip(files: dict[str, bytes]) -> bytes:
+    buf = io.BytesIO()
+    with zipfile.ZipFile(buf, "w", zipfile.ZIP_DEFLATED) as z:
+        for name, data in files.items():
+            z.writestr(name, data)
+    return buf.getvalue()
+
+
+def make_7z(tmp_path, top: str, files: dict[str, bytes]) -> bytes:
+    src = tmp_path / "7z-src"
+    for name, data in files.items():
+        p = src / top / name
+        p.parent.mkdir(parents=True, exist_ok=True)
+        p.write_bytes(data)
+    archive = tmp_path / "archive.7z"
+    subprocess.run([str(SEVEN_ZIP), "a", str(archive), top], cwd=src, check=True, capture_output=True)
+    data = archive.read_bytes()
+    shutil.rmtree(src)
+    archive.unlink()
+    return data
+
+
+def code_component(url):
+    return {"id": "craftbar", "label": "CraftBar", "kind": "code", "url": url, "size": 0, "sha256": "",
+            "dest": "CraftBar"}
+
+
+def sized(component, data):
+    component["size"] = len(data)
+    component["sha256"] = hashlib.sha256(data).hexdigest()
+    return component
+
+
+def photocraft_component(url, data, label="PhotoCraft 0.23.1"):
+    return sized({"id": "photocraft", "label": label, "kind": "zip", "url": url, "dest": "PhotoCraft",
+                  "marker": "photocraft.exe", "app": "photocraft"}, data)
+
+
+def comfy_component(url, data):
+    return sized({"id": "comfyui", "label": "ComfyUI 0.46.0", "kind": "7z", "url": url, "dest": "ComfyUI",
+                  "marker": "python_embeded\\python.exe"}, data)
+
+
+def model_component(url, data):
+    return sized({"id": "sam", "label": "SAM 3.1", "kind": "file", "url": url,
+                  "dest": "models\\checkpoints\\sam.safetensors"}, data)
+
+
+CODE_FILES = {"pyproject.toml": b"[project]\nname = 'craftbar'\nversion = '0.1.0'\ndependencies = []\n",
+              "craftbar/__init__.py": b"__version__ = '0.1.0'\n",
+              "comfy_nodes/craftbar_nodes/__init__.py": b"# nodes\n"}
+
+
+def test_code_update_keeps_venv_config_and_removes_old_files(tmp_path):
+    code_zip = make_zip({"new.py": b"print('new')\n", "pkg/mod.py": b"x = 1\n"})
+    base, stop = serve({"craftbar-0.1.0.zip": code_zip})
+    try:
+        root = tmp_path / "D"
+        bar = root / "CraftBar"
+        (bar / ".venv").mkdir(parents=True)
+        (bar / ".venv" / "marker").write_text("venv", encoding="utf-8")
+        (bar / "config.toml").write_text('root = "X:/AI"\n', encoding="utf-8")
+        (bar / "old.py").write_text("old", encoding="utf-8")
+        manifest = write_manifest(tmp_path, [code_component(f"{base}/craftbar-0.1.0.zip")])
+        code, progress, items = run_engine(root, manifest, "-NoModels", "-Skip", "env")
+    finally:
+        stop()
+    assert code == 0, progress
+    assert (bar / "new.py").read_bytes() == b"print('new')\n"
+    assert (bar / "pkg" / "mod.py").exists()
+    assert (bar / ".venv" / "marker").read_text(encoding="utf-8") == "venv"
+    assert (bar / "config.toml").read_text(encoding="utf-8") == 'root = "X:/AI"\n'
+    assert not (bar / "old.py").exists()
+    assert [(i[0], i[2]) for i in items] == [("craftbar", "done"), ("env", "skipped")]
+    downloads = root / "downloads"
+    assert not downloads.exists() or not list(downloads.iterdir())   # zip and temp folder removed
+
+
+def test_zip_component_extracts_once(tmp_path):
+    archive = make_zip({"photocraft.exe": b"exe", "res/data.txt": b"data"})
+    base, stop = serve({"pc.zip": archive})
+    try:
+        root = tmp_path / "D"
+        manifest = write_manifest(tmp_path, [photocraft_component(f"{base}/pc.zip", archive)])
+        code, progress, items = run_engine(root, manifest)
+        assert code == 0, progress
+        assert (root / "PhotoCraft" / "photocraft.exe").read_bytes() == b"exe"
+        assert (root / "PhotoCraft" / "res" / "data.txt").read_bytes() == b"data"
+        assert (root / "PhotoCraft" / ".version").read_text(encoding="utf-8").strip() == "PhotoCraft 0.23.1"
+        assert not (root / "downloads" / "pc.zip").exists()
+        requests = len(stop.log)
+        code, progress, items = run_engine(root, manifest)
+        assert len(stop.log) == requests
+    finally:
+        stop()
+    assert code == 0, progress
+    assert items == [("photocraft", "PhotoCraft 0.23.1", "done")]
+
+
+def test_zip_component_with_a_new_version_is_replaced(tmp_path):
+    archive = make_zip({"photocraft.exe": b"new exe"})
+    base, stop = serve({"pc.zip": archive})
+    try:
+        root = tmp_path / "D"
+        (root / "PhotoCraft").mkdir(parents=True)
+        (root / "PhotoCraft" / "photocraft.exe").write_bytes(b"old exe")
+        (root / "PhotoCraft" / ".version").write_text("PhotoCraft 0.23.0", encoding="utf-8")
+        manifest = write_manifest(tmp_path, [photocraft_component(f"{base}/pc.zip", archive)])
+        code, progress, _ = run_engine(root, manifest)
+    finally:
+        stop()
+    assert code == 0, progress
+    assert (root / "PhotoCraft" / "photocraft.exe").read_bytes() == b"new exe"
+
+
+def test_paths_with_spaces_and_accents(tmp_path):
+    code_zip = make_zip({"new.py": b"ok\n"})
+    model = payload(5_000)
+    base, stop = serve({"craftbar-0.1.0.zip": code_zip, "sam.bin": model})
+    try:
+        root = tmp_path / "Mes Logiciels" / "CraftBar é"
+        manifest = write_manifest(tmp_path, [code_component(f"{base}/craftbar-0.1.0.zip"),
+                                             model_component(f"{base}/sam.bin", model)])
+        code, progress, items = run_engine(root, manifest, "-Skip", "env")
+    finally:
+        stop()
+    assert code == 0, progress
+    assert (root / "CraftBar" / "new.py").read_bytes() == b"ok\n"
+    assert (root / "models" / "checkpoints" / "sam.safetensors").read_bytes() == model
+
+
+def _wait_gone(proc, seconds=10):
+    deadline = time.monotonic() + seconds
+    while time.monotonic() < deadline and proc.poll() is None:
+        time.sleep(0.1)
+    return proc.poll() is not None
+
+
+def test_running_bar_is_stopped_before_the_code_is_replaced(tmp_path):
+    code_zip = make_zip({"new.py": b"ok\n"})
+    base, stop = serve({"craftbar-0.1.0.zip": code_zip})
+    root = tmp_path / "D"
+    python = getattr(sys, "_base_executable", sys.executable)
+    bar = subprocess.Popen([python, "-c", "import time; time.sleep(60)", "craftbar.app", str(root)])
+    try:
+        manifest = write_manifest(tmp_path, [code_component(f"{base}/craftbar-0.1.0.zip")])
+        code, progress, _ = run_engine(root, manifest, "-NoModels", "-Skip", "env")
+        assert code == 0, progress
+        assert _wait_gone(bar, 5)
+    finally:
+        stop()
+        if bar.poll() is None:
+            bar.kill()
+
+
+def test_photocraft_open_asks_to_close(tmp_path):
+    archive = make_zip({"photocraft.exe": b"new exe"})
+    base, stop = serve({"pc.zip": archive})
+    root = tmp_path / "D"
+    pc = root / "PhotoCraft"
+    pc.mkdir(parents=True)
+    exe = pc / "photocraft.exe"
+    shutil.copy(Path(os.environ["SystemRoot"]) / "System32" / "PING.EXE", exe)
+    (pc / ".version").write_text("PhotoCraft 0.23.0", encoding="utf-8")
+    running = subprocess.Popen([str(exe), "-n", "30", "127.0.0.1"], stdout=subprocess.DEVNULL)
+    try:
+        time.sleep(0.5)
+        manifest = write_manifest(tmp_path, [photocraft_component(f"{base}/pc.zip", archive)])
+        code, progress, items = run_engine(root, manifest)
+        still_running = running.poll() is None
+    finally:
+        stop()
+        running.kill()
+        running.wait()
+    assert code == 3, progress
+    assert progress["state"] == "need_close_photocraft"
+    message = progress["message"].lower()
+    assert "photocraft" in message and "enregistr" in message and "ferm" in message
+    assert still_running   # never closed for the user
+    assert items == [("photocraft", "PhotoCraft 0.23.1", "pending")]
+    assert exe.read_bytes() != b"new exe"
+
+
+def _full_manifest(tmp_path, base, files):
+    return {"version": "0.1.0", "min_installer": 1, "components": [
+        code_component(f"{base}/craftbar-0.1.0.zip"),
+        comfy_component(f"{base}/comfy.7z", files["comfy.7z"]),
+        photocraft_component(f"{base}/pc.zip", files["pc.zip"]),
+        model_component(f"{base}/sam.bin", files["sam.bin"]),
+    ]}
+
+
+@needs_7zr
+def test_complete_install_rerun_downloads_nothing(tmp_path):
+    files = {
+        "craftbar-0.1.0.zip": make_zip(CODE_FILES),
+        "comfy.7z": make_7z(tmp_path, "ComfyUI_windows_portable",
+                            {"python_embeded/python.exe": b"py", "ComfyUI/main.py": b"main"}),
+        "pc.zip": make_zip({"photocraft.exe": b"exe"}),
+        "sam.bin": payload(20_000),
+    }
+    base, stop = serve(files)
+    try:
+        files["components.json"] = json.dumps(_full_manifest(tmp_path, base, files)).encode("utf-8")
+        root = tmp_path / "D"
+        args = ("-Skip", "env", "-SevenZip", SEVEN_ZIP)
+        code, progress, items = run_engine(root, f"{base}/components.json", *args)
+        assert code == 0, progress
+        assert [(i[0], i[2]) for i in items] == [
+            ("craftbar", "done"), ("env", "skipped"), ("comfyui", "done"), ("comfyui-config", "done"),
+            ("photocraft", "done"), ("sam", "done")]
+        assert (root / "ComfyUI" / "python_embeded" / "python.exe").read_bytes() == b"py"
+        assert (root / "ComfyUI" / "ComfyUI" / "main.py").exists()
+        assert (root / "ComfyUI" / "ComfyUI" / "extra_model_paths.yaml").exists()
+        assert (root / "ComfyUI" / "ComfyUI" / "custom_nodes" / "craftbar_nodes" / "__init__.py").exists()
+        assert (root / "PhotoCraft" / "photocraft.exe").exists()
+        assert (root / "models" / "checkpoints" / "sam.safetensors").read_bytes() == files["sam.bin"]
+        assert not list((root / "downloads").iterdir())
+        stop.log.clear()
+        start = time.monotonic()
+        code, progress, items = run_engine(root, f"{base}/components.json", *args)
+        elapsed = time.monotonic() - start
+        log = list(stop.log)
+    finally:
+        stop()
+    assert code == 0, progress
+    assert log == [("GET", "/components.json", None)]
+    assert elapsed < 10
+    assert all(i[2] in ("done", "skipped") for i in items)
+
+
+@needs_7zr
+def test_7z_component_is_extracted_into_place(tmp_path):
+    archive = make_7z(tmp_path, "ComfyUI_windows_portable",
+                      {"python_embeded/python.exe": b"py", "ComfyUI/main.py": b"main", "README.txt": b"r"})
+    base, stop = serve({"comfy.7z": archive})
+    try:
+        root = tmp_path / "D"
+        manifest = write_manifest(tmp_path, [comfy_component(f"{base}/comfy.7z", archive)])
+        code, progress, items = run_engine(root, manifest, "-SevenZip", SEVEN_ZIP, "-Skip", "comfyui-config")
+    finally:
+        stop()
+    assert code == 0, progress
+    assert (root / "ComfyUI" / "python_embeded" / "python.exe").read_bytes() == b"py"
+    assert (root / "ComfyUI" / "README.txt").exists()
+    assert not list((root / "downloads").iterdir())
+    assert [(i[0], i[2]) for i in items] == [("comfyui", "done"), ("comfyui-config", "skipped")]
+
+
+def test_7z_component_without_7zr_gives_a_clear_message(tmp_path):
+    archive = b"not really a 7z"
+    base, stop = serve({"comfy.7z": archive})
+    try:
+        root = tmp_path / "D"
+        manifest = write_manifest(tmp_path, [comfy_component(f"{base}/comfy.7z", archive)])
+        code, progress, _ = run_engine(root, manifest, "-SevenZip", tmp_path / "missing" / "7zr.exe")
+    finally:
+        stop()
+    assert code == 1
+    assert "7zr.exe" in progress["message"]
+
+
+def _installed_comfy(root):
+    (root / "ComfyUI" / "python_embeded").mkdir(parents=True)
+    (root / "ComfyUI" / "python_embeded" / "python.exe").write_bytes(b"py")
+    (root / "ComfyUI" / "ComfyUI" / "custom_nodes").mkdir(parents=True)
+    nodes = root / "CraftBar" / "comfy_nodes" / "craftbar_nodes"
+    nodes.mkdir(parents=True)
+    (nodes / "__init__.py").write_text("# nodes", encoding="utf-8")
+
+
+def test_comfyui_configuration(tmp_path):
+    root = tmp_path / "Mon dossier é"
+    _installed_comfy(root)
+    stale = tmp_path / "old_nodes"
+    stale.mkdir()
+    (stale / "keep.py").write_text("keep", encoding="utf-8")
+    link = root / "ComfyUI" / "ComfyUI" / "custom_nodes" / "craftbar_nodes"
+    subprocess.run(["cmd", "/c", "mklink", "/J", str(link), str(stale)], check=True, capture_output=True)
+    yaml = root / "ComfyUI" / "ComfyUI" / "extra_model_paths.yaml"
+    yaml.write_text("someone: else\n", encoding="utf-8")
+    manifest = write_manifest(tmp_path, [comfy_component("http://127.0.0.1:1/comfy.7z", b"x")])
+    code, progress, items = run_engine(root, manifest)
+    assert code == 0, progress
+    assert [(i[0], i[2]) for i in items] == [("comfyui", "done"), ("comfyui-config", "done")]
+    models = str(root / "models").replace("\\", "/")
+    text = yaml.read_text(encoding="utf-8-sig")
+    assert f"    base_path: {models}/\n" in text.replace("\r\n", "\n")
+    assert "background_removal: background_removal/" in text
+    assert (yaml.parent / "extra_model_paths.yaml.bak").read_text(encoding="utf-8") == "someone: else\n"
+    assert (link / "__init__.py").exists()            # now points to the bar's nodes
+    assert (stale / "keep.py").exists()                # the old target is untouched
+    # a second run changes nothing
+    before = yaml.read_bytes()
+    code, progress, _ = run_engine(root, manifest)
+    assert code == 0, progress
+    assert yaml.read_bytes() == before
+
+
+def test_comfyui_yaml_is_exactly_the_install_ps1_one(tmp_path):
+    root = tmp_path / "D"
+    _installed_comfy(root)
+    manifest = write_manifest(tmp_path, [comfy_component("http://127.0.0.1:1/comfy.7z", b"x")])
+    code, progress, _ = run_engine(root, manifest)
+    assert code == 0, progress
+    models = str(root / "models").replace("\\", "/")
+    # LF inside (install.ps1 used a here-string), CRLF after the last line (Set-Content)
+    expected = (
+        "# Written by CraftBar's install.ps1: models live outside ComfyUI (they survive its updates).\n"
+        "craftbar:\n"
+        f"    base_path: {models}/\n"
+        "    is_default: true\n"
+        "    checkpoints: checkpoints/\n"
+        "    diffusion_models: |\n"
+        "        diffusion_models/\n"
+        "        unet/\n"
+        "    text_encoders: text_encoders/\n"
+        "    clip: text_encoders/\n"
+        "    vae: vae/\n"
+        "    loras: loras/\n"
+        "    upscale_models: upscale_models/\n"
+        "    model_patches: model_patches/\n"
+        "    background_removal: background_removal/\r\n"
+    )
+    raw = (root / "ComfyUI" / "ComfyUI" / "extra_model_paths.yaml").read_bytes()
+    assert raw == b"\xef\xbb\xbf" + expected.encode("utf-8")
+
+
+def test_skip_comfyui_skips_its_configuration(tmp_path):
+    root = tmp_path / "D"
+    manifest = write_manifest(tmp_path, [comfy_component("http://127.0.0.1:1/comfy.7z", b"x")])
+    code, progress, items = run_engine(root, manifest, "-Skip", "comfyui")
+    assert code == 0, progress
+    assert [(i[0], i[2]) for i in items] == [("comfyui", "skipped"), ("comfyui-config", "skipped")]
+
+
+def test_no_models_skips_model_files_only(tmp_path):
+    archive = make_zip({"photocraft.exe": b"exe"})
+    model = payload(1_000)
+    base, stop = serve({"pc.zip": archive, "sam.bin": model})
+    try:
+        root = tmp_path / "D"
+        manifest = write_manifest(tmp_path, [photocraft_component(f"{base}/pc.zip", archive),
+                                             model_component(f"{base}/sam.bin", model)])
+        code, progress, items = run_engine(root, manifest, "-NoModels")
+    finally:
+        stop()
+    assert code == 0, progress
+    assert [(i[0], i[2]) for i in items] == [("photocraft", "done"), ("sam", "skipped")]
+
+
+@pytest.mark.skipif(shutil.which("uv") is None, reason="uv not on PATH")
+def test_python_environment_is_created_with_uv_under_the_root(tmp_path):
+    code_zip = make_zip(CODE_FILES)
+    base, stop = serve({"craftbar-0.1.0.zip": code_zip})
+    try:
+        root = tmp_path / "D"
+        manifest = write_manifest(tmp_path, [code_component(f"{base}/craftbar-0.1.0.zip")])
+        code, progress, items = run_engine(root, manifest, "-Uv", shutil.which("uv"), timeout=300)
+    finally:
+        stop()
+    assert code == 0, progress
+    assert [(i[0], i[2]) for i in items] == [("craftbar", "done"), ("env", "done")]
+    assert (root / "CraftBar" / ".venv" / "Scripts" / "python.exe").exists()
+    assert any((root / ".uv" / "python").iterdir())   # Python itself lives under the root, not on C:
+    assert (root / ".uv" / "cache").is_dir()

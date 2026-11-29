@@ -7,3 +7,4 @@ scratch/
 graphify-out/
 config.toml
 *.part
+installer/bin/
