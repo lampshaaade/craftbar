@@ -8,3 +8,4 @@ graphify-out/
 config.toml
 *.part
 installer/bin/
+dist/

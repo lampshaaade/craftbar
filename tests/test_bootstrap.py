@@ -1,0 +1,216 @@
+"""installer/bootstrap.ps1: fetches the latest component list (data only), then runs the bundled engine."""
+import json
+import os
+import shutil
+import socket
+import subprocess
+from pathlib import Path
+
+import pytest
+
+from tests.engine_server import serve
+from tests.test_engine import POWERSHELL, _env, read_progress
+
+ROOT = Path(__file__).resolve().parents[1]
+BOOTSTRAP = ROOT / "installer" / "bootstrap.ps1"
+
+pytestmark = pytest.mark.skipif(os.name != "nt", reason="Windows PowerShell 5.1 only")
+
+# Records how it was called (and which copy ran) in <Root>\engine-ran.json, then exits with $Code.
+STUB_ENGINE = """\
+param([string]$Root, [string]$Manifest, [string]$ProgressFile, [string]$Skip = "", [switch]$NoModels,
+      [string]$SevenZip, [string]$Uv, [string]$CodeDir, [string]$Lang = "fr")
+$info = [ordered]@{ which = "%(which)s"; root = $Root; manifest = $Manifest; progress = $ProgressFile
+                    skip = $Skip; nomodels = [bool]$NoModels; sevenzip = $SevenZip; uv = $Uv; lang = $Lang
+                    script = $PSCommandPath }
+[IO.File]::WriteAllText((Join-Path $Root "engine-ran.json"), ($info | ConvertTo-Json))
+%(body)s
+exit %(code)d
+"""
+
+WRITE_DONE = """\
+$p = $ProgressFile; if (-not $p) { $p = Join-Path $Root "logs\\install-progress.txt" }
+[IO.File]::WriteAllText($p, "state=done`r`n")
+"""
+
+
+def stub_engine(which, code=0, body=WRITE_DONE):
+    return (STUB_ENGINE % {"which": which, "code": code, "body": body}).encode("utf-8")
+
+
+def manifest_bytes(min_installer=1, version="0.2.0"):
+    return json.dumps({"version": version, "min_installer": min_installer, "components": []}).encode()
+
+
+@pytest.fixture
+def setup_dir(tmp_path):
+    """A copy of the wizard's {app}\\setup: bootstrap.ps1, a stub bundled engine, the two tools."""
+    d = tmp_path / "setup"
+    d.mkdir()
+    shutil.copy(BOOTSTRAP, d / "bootstrap.ps1")
+    (d / "engine.ps1").write_bytes(stub_engine("bundled"))
+    (d / "7zr.exe").write_bytes(b"")
+    (d / "uv.exe").write_bytes(b"")
+    return d
+
+
+def run_bootstrap(setup_dir, root, base, *args, timeout=60):
+    env = _env()
+    env["CRAFTBAR_RELEASE_BASE"] = base
+    cmd = [str(POWERSHELL), "-NoProfile", "-ExecutionPolicy", "Bypass", "-File",
+           str(setup_dir / "bootstrap.ps1"), "-Root", str(root), *[str(a) for a in args]]
+    proc = subprocess.run(cmd, env=env, capture_output=True, text=True, errors="replace", timeout=timeout)
+    ran = Path(root) / "engine-ran.json"
+    info = json.loads(ran.read_text(encoding="utf-8-sig")) if ran.exists() else None
+    return proc, info
+
+
+def closed_port_url():
+    s = socket.socket()
+    s.bind(("127.0.0.1", 0))
+    port = s.getsockname()[1]
+    s.close()
+    return f"http://127.0.0.1:{port}"
+
+
+def progress(root):
+    return read_progress(Path(root) / "logs" / "install-progress.txt")[0]
+
+
+def test_bootstrap_file_is_utf8_bom_with_crlf():
+    raw = BOOTSTRAP.read_bytes()
+    assert raw.startswith(b"\xef\xbb\xbf")
+    assert b"\n" not in raw.replace(b"\r\n", b"")
+
+
+def test_bootstrap_runs_the_bundled_engine_with_the_latest_manifest(tmp_path, setup_dir):
+    # an engine.ps1 is on the server too: it must never be downloaded (no download-and-execute)
+    base, stop = serve({"components.json": manifest_bytes()})
+    try:
+        root = tmp_path / "D"
+        proc, info = run_bootstrap(setup_dir, root, base, "-Lang", "en", "-Skip", "vitmatte", "-NoModels")
+        log = [path for _, path, _ in stop.log]
+    finally:
+        stop()
+    assert proc.returncode == 0, proc.stderr
+    assert log == ["/components.json"]
+    downloads = root / "downloads"
+    assert not (downloads / "engine.ps1").exists()
+    assert info["which"] == "bundled"
+    assert Path(info["script"]) == setup_dir / "engine.ps1"
+    assert Path(info["manifest"]) == downloads / "components.json"
+    assert json.loads((downloads / "components.json").read_text())["version"] == "0.2.0"
+    assert Path(info["root"]) == root
+    assert (info["lang"], info["skip"], info["nomodels"]) == ("en", "vitmatte", True)
+    # the bundled engine finds 7zr.exe and uv.exe next to itself
+    assert (info["sevenzip"], info["uv"]) == ("", "")
+    assert progress(root)["state"] == "done"
+
+
+def test_bootstrap_returns_the_engine_exit_code(tmp_path, setup_dir):
+    (setup_dir / "engine.ps1").write_bytes(stub_engine("bundled", code=3))
+    base, stop = serve({"components.json": manifest_bytes()})
+    try:
+        proc, info = run_bootstrap(setup_dir, tmp_path / "D", base)
+    finally:
+        stop()
+    assert proc.returncode == 3
+    assert info["which"] == "bundled"
+    assert (info["lang"], info["skip"], info["nomodels"]) == ("fr", "", False)
+
+
+def test_bootstrap_passes_a_given_progress_file(tmp_path, setup_dir):
+    base, stop = serve({"components.json": manifest_bytes()})
+    try:
+        custom = tmp_path / "p" / "prog.txt"
+        proc, info = run_bootstrap(setup_dir, tmp_path / "D", base, "-ProgressFile", custom)
+    finally:
+        stop()
+    assert proc.returncode == 0, proc.stderr
+    assert Path(info["progress"]) == custom
+    assert read_progress(custom)[0]["state"] == "done"
+
+
+def test_bootstrap_refuses_a_too_old_installer(tmp_path, setup_dir):
+    base, stop = serve({"components.json": manifest_bytes(min_installer=2)})
+    try:
+        root = tmp_path / "D"
+        proc, info = run_bootstrap(setup_dir, root, base, "-Lang", "en")
+    finally:
+        stop()
+    assert proc.returncode == 1
+    assert info is None
+    p = progress(root)
+    assert p["state"] == "error"
+    assert "releases/latest/download/CraftBar-Setup.exe" in p["message"]
+
+
+def test_bootstrap_without_connection_nor_previous_manifest_reports_an_error(tmp_path, setup_dir):
+    root = tmp_path / "D"
+    proc, info = run_bootstrap(setup_dir, root, closed_port_url())
+    assert proc.returncode == 1
+    assert info is None
+    p = progress(root)
+    assert p["state"] == "error"
+    assert "connexion" in p["message"]
+    assert not (root / "downloads" / "components.json").exists()
+
+
+def test_bootstrap_without_connection_reuses_the_previous_manifest(tmp_path, setup_dir):
+    root = tmp_path / "D"
+    (root / "downloads").mkdir(parents=True)
+    previous = root / "downloads" / "components.json"
+    previous.write_bytes(manifest_bytes(version="0.1.0"))
+    proc, info = run_bootstrap(setup_dir, root, closed_port_url())
+    assert proc.returncode == 0, proc.stderr
+    assert info["which"] == "bundled"
+    assert Path(info["script"]) == setup_dir / "engine.ps1"
+    assert Path(info["manifest"]) == previous
+    assert json.loads(previous.read_text())["version"] == "0.1.0"
+
+
+def test_bootstrap_keeps_the_previous_manifest_when_the_release_is_missing(tmp_path, setup_dir):
+    base, stop = serve({})   # reachable, but 404
+    try:
+        root = tmp_path / "D"
+        (root / "downloads").mkdir(parents=True)
+        previous = root / "downloads" / "components.json"
+        previous.write_bytes(manifest_bytes(version="0.1.0"))
+        proc, info = run_bootstrap(setup_dir, root, base)
+    finally:
+        stop()
+    assert proc.returncode == 1
+    assert info is None
+    assert progress(root)["state"] == "error"
+    assert json.loads(previous.read_text())["version"] == "0.1.0"
+
+
+def test_bootstrap_reports_an_engine_that_stopped_without_a_final_state(tmp_path, setup_dir):
+    (setup_dir / "engine.ps1").write_bytes(stub_engine("bundled", code=7, body=""))
+    base, stop = serve({"components.json": manifest_bytes()})
+    try:
+        root = tmp_path / "D"
+        proc, info = run_bootstrap(setup_dir, root, base)
+    finally:
+        stop()
+    assert info["which"] == "bundled"
+    assert proc.returncode == 1
+    p = progress(root)
+    assert p["state"] == "error"
+    assert "7" in p["message"]
+
+
+def test_bootstrap_honours_a_cancel_request_made_before_the_engine_starts(tmp_path, setup_dir):
+    base, stop = serve({"components.json": manifest_bytes()})
+    try:
+        root = tmp_path / "D"
+        (root / "logs").mkdir(parents=True)
+        cancel = root / "logs" / "install-progress.txt.cancel"
+        cancel.write_bytes(b"")
+        proc, info = run_bootstrap(setup_dir, root, base)
+    finally:
+        stop()
+    assert proc.returncode == 2
+    assert info is None
+    assert progress(root)["state"] == "cancelled"
+    assert not cancel.exists()
