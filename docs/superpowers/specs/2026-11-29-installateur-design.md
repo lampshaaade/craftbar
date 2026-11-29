@@ -1,6 +1,6 @@
 # Installateur CraftBar et mises à jour — conception
 
-Date : 2026-11-29. Statut : à valider.
+Date : 2026-11-29. Statut : validé (installateur web, dépôt public).
 
 ## Intention
 
@@ -12,7 +12,10 @@ fonction sort.
 
 ## Objectifs
 
-- Un fichier `CraftBar-Setup-<version>.exe` dans chaque release GitHub, construit automatiquement.
+- Un installateur **web** `CraftBar-Setup.exe`, toujours au même lien
+  (`https://github.com/lampshaaade/craftbar/releases/latest/download/CraftBar-Setup.exe`) : il ne contient pas le
+  code de CraftBar, il va chercher la dernière version publiée sur GitHub au moment où on le lance. Il n'est
+  pas nécessaire de le retélécharger entre deux versions.
 - L'assistant Windows habituel (accueil, licences, dossier, installation, fin), en français ou en anglais selon
   la langue de Windows.
 - Choix du dossier d'installation ; par défaut, le disque qui a le plus d'espace libre, hors C: s'il existe un
@@ -60,7 +63,7 @@ fonction sort.
 3. **Exécutable unique en Python ou PowerShell compilé.** Écarté : fausses alertes antivirus fréquentes, lourd.
 
 **Choix de l'utilisateur : l'approche 1 (l'assistant Windows classique), avec téléchargement direct dans le
-dossier choisi.** Pour tenir cette contrainte, la page d'installation de l'assistant n'utilise pas le
+dossier choisi, en installateur web** (il récupère la dernière version publiée au lieu de l'embarquer). Pour tenir cette contrainte, la page d'installation de l'assistant n'utilise pas le
 téléchargeur d'Inno Setup : elle pilote un moteur d'installation inclus dans l'installateur et affiche sa
 progression.
 
@@ -85,8 +88,13 @@ C'est la disposition déjà gérée par `craftbar/config.py` (racine = dossier p
 
 ### L'installateur (Inno Setup 6)
 
-- `installer/craftbar.iss`, construit en `CraftBar-Setup-<version>.exe` (environ 40 Mo : le code de la barre,
-  `uv.exe`, `7zr.exe`, le moteur).
+- `installer/craftbar.iss`, construit en `CraftBar-Setup.exe` (environ 30 Mo : l'assistant, `uv.exe`, `7zr.exe`
+  et un moteur de secours). Il ne contient pas le code de la barre.
+- Au lancement, il lit la dernière release via l'API GitHub (`/repos/lampshaaade/craftbar/releases/latest`) et
+  télécharge son `components.json` (manifeste de la version) et son `engine.ps1` (moteur de cette version) ;
+  sans réseau, il le dit clairement et s'arrête.
+- Le code de CraftBar est un composant comme les autres : l'archive `craftbar-<version>.zip` de la release, avec
+  son empreinte dans le manifeste.
 - Installation par utilisateur, sans droits administrateur (`PrivilegesRequired=lowest`), `AppId` fixe pour
   que les versions suivantes soient reconnues comme des mises à jour.
 - Pages :
@@ -95,9 +103,8 @@ C'est la disposition déjà gérée par `craftbar/config.py` (racine = dossier p
      modèles (PhotoCraft, ComfyUI GPL-3.0, Qwen-Image qwen-research, SAM, BiRefNet, LaMa, ViTMatte), à accepter.
   3. Dossier d'installation, avec l'espace libre affiché et un refus clair s'il manque de la place.
   4. Options : raccourci sur le bureau (coché) ; « Affinage des cheveux (ViTMatte, 0,4 Go) » (coché).
-  5. Copie du code (rapide, page standard d'Inno).
-  6. **Page « Téléchargement et installation des composants »** (page personnalisée, décrite ci-dessous).
-  7. Fin : « Lancer CraftBar » (coché).
+  5. **Page « Téléchargement et installation des composants »** (page personnalisée, décrite ci-dessous).
+  6. Fin : « Lancer CraftBar » (coché).
 - Vérifications avant de commencer : carte NVIDIA présente (`nvidia-smi`), mémoire vidéo et vive (avertissement
   sous 10 Go / 32 Go, sans bloquer), espace disque (bloquant).
 
@@ -106,7 +113,8 @@ C'est la disposition déjà gérée par `craftbar/config.py` (racine = dossier p
 - Un script PowerShell (`installer/engine.ps1`), tiré de l'actuel `install.ps1`, et un manifeste
   `installer/components.json` (versions, adresses, tailles, empreintes) : une seule liste pour l'installateur, les
   mises à jour et le script en ligne de commande.
-- Étapes : environnement Python de la barre (uv), ComfyUI (téléchargement, extraction 7-Zip,
+- Étapes : code de CraftBar (archive de la release, extraite dans `<D>\CraftBar`, en gardant `.venv`,
+  `config.toml` et les réglages), environnement Python de la barre (uv), ComfyUI (téléchargement, extraction 7-Zip,
   `extra_model_paths.yaml`, lien des nœuds CraftBar), PhotoCraft (téléchargement, extraction), modèles un par un.
 - Téléchargement en PowerShell (requêtes HTTP par blocs avec reprise par en-tête `Range`), écrit directement dans
   `<D>`, puis taille et SHA-256 vérifiées.
@@ -137,13 +145,14 @@ Maquette de la page :
 
 ### Mises à jour
 
-- `craftbar/__init__.py` porte la version (`__version__`), reprise par l'installateur.
+- `craftbar/__init__.py` porte la version (`__version__`) ; le manifeste de chaque release la répète.
+- L'installateur se copie dans `<D>\CraftBar-Setup.exe` : c'est lui qui fait les mises à jour.
 - Au démarrage, puis une fois par jour, la barre interroge l'API GitHub
   (`/repos/lampshaaade/craftbar/releases/latest`), sans bloquer ni rien envoyer d'autre que la requête.
 - Si une version plus récente existe : un point bleu sur le bouton ⋯ et, dans le menu,
   « Mise à jour vers <version> disponible » (avec le titre de la release).
-- Un clic : téléchargement de `CraftBar-Setup-<version>.exe` dans `<D>\downloads` (progression dans la barre),
-  puis lancement en mode mise à jour (dossier déjà connu, pages réduites à la progression) ; CraftBar se ferme ;
+- Un clic : CraftBar lance `<D>\CraftBar-Setup.exe` en mode mise à jour (rien à retélécharger pour
+  l'installateur lui-même) (dossier déjà connu, pages réduites à la progression) ; CraftBar se ferme ;
   le moteur ne télécharge que ce qui manque ou a changé dans le manifeste ; CraftBar est relancé à la fin.
 - Les réglages (`craftbar_settings.json`, `config.toml`) et les modèles déjà présents sont conservés.
 
@@ -155,8 +164,10 @@ Maquette de la page :
 
 ### Publication
 
-- Une action GitHub (`.github/workflows/release.yml`), sur chaque étiquette `v*` : installe Inno Setup, construit
-  l'installateur avec la version de l'étiquette, lance les tests unitaires, attache l'exécutable à la release.
+- Une action GitHub (`.github/workflows/release.yml`), sur chaque étiquette `v*` : lance les tests unitaires,
+  construit `craftbar-<version>.zip` (le code), `components.json` (avec l'empreinte de ce zip) et `engine.ps1`,
+  construit `CraftBar-Setup.exe` avec Inno Setup, et attache les quatre fichiers à la release. Publier une
+  correction revient à créer une étiquette ; l'installateur n'a à changer que si son assistant change.
 - `install.ps1` reste disponible pour une installation en ligne de commande et s'appuie sur le même manifeste.
 
 ## Décisions prises en relisant (à vérifier)
@@ -169,8 +180,10 @@ Maquette de la page :
 - **Installation de développement** (dépôt cloné, comme `H:\AI\Assistant`) : la barre ne propose pas de mise à
   jour quand elle tourne depuis un dossier `.git` ; on y met à jour avec git.
 - **Numéros de version** : `vMAJEUR.MINEUR.CORRECTIF`, première release publique `v0.1.0`.
-- **Dépôt public** : nécessaire pour que l'installateur et les mises à jour soient téléchargeables sans compte
-  GitHub.
+- **Dépôt public** (confirmé) : nécessaire pour que l'installateur et les mises à jour soient téléchargeables
+  sans compte GitHub.
+- **Compatibilité installateur / moteur** : le manifeste indique la version minimale de l'installateur ; si
+  celui de l'utilisateur est trop ancien, il le dit et donne le lien du nouveau.
 
 ## Laissé au constructeur
 
