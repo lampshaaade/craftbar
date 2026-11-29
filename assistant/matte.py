@@ -83,11 +83,14 @@ def _components(binary: np.ndarray) -> tuple[np.ndarray, list[int]]:
 
 
 def clean_islands(mask: np.ndarray, keep_frac: float = 0.05, hole_frac: float = 0.01,
-                  link: int = 16, solid: float = 235) -> np.ndarray:
+                  link: int = 16, solid: float = 235, img: np.ndarray | None = None,
+                  same_colour: float = 40.0) -> np.ndarray:
     """Drop separate specks smaller than keep_frac of the biggest part, fill enclosed pinholes smaller
     than hole_frac of the image. Works on a reduced copy (labels only), applied at full resolution.
     Hair-safe: parts are linked through faint alpha (a curl hanging on faint strands is hair, not a
-    speck), and only holes ringed by solid subject are filled (a gap seen through curls is background)."""
+    speck), and only holes ringed by solid subject are filled (a gap seen through curls is background).
+    With `img`, a hole is filled only when it shows the same thing as the subject around it (a model
+    miss in fur); background seen between two fingers stays a hole."""
     m = np.asarray(mask)
     h, w = m.shape
     f = max(1, int(np.ceil(max(h, w) / 400)))
@@ -96,6 +99,10 @@ def clean_islands(mask: np.ndarray, keep_frac: float = 0.05, hole_frac: float = 
     small_any = blocks.max((1, 3)) >= link
     small_bg = blocks.min((1, 3)) < 128
     small_mean = blocks.mean((1, 3))
+    small_rgb = None
+    if img is not None:
+        rgb = np.asarray(img, np.float64)[:hh, :ww, :3]
+        small_rgb = rgb.reshape(hh // f, f, ww // f, f, 3).mean((1, 3))
 
     def up(b):
         big = np.repeat(np.repeat(b, f, 0), f, 1)
@@ -125,8 +132,14 @@ def clean_islands(mask: np.ndarray, keep_frac: float = 0.05, hole_frac: float = 
         grown[1:] |= sub[:-1]; grown[:-1] |= sub[1:]
         grown[:, 1:] |= sub[:, :-1]; grown[:, :-1] |= sub[:, 1:]
         ring = grown & ~sub
-        if ring.any() and small_mean[y0:y1, x0:x1][ring].mean() >= solid:
-            fill_ids.append(n)
+        if not ring.any() or small_mean[y0:y1, x0:x1][ring].mean() < solid:
+            continue
+        if small_rgb is not None:
+            inside = small_rgb[y0:y1, x0:x1][sub].mean(0)
+            around = np.median(small_rgb[y0:y1, x0:x1][ring], axis=0)
+            if np.sqrt(((inside - around) ** 2).sum()) > same_colour:
+                continue
+        fill_ids.append(n)
     holes = np.isin(lab, fill_ids)
     fill = up(holes) & (m < 128)
     out[fill] = 255
@@ -139,16 +152,28 @@ def _normalised_mean(img, weight, r):
     return num / np.maximum(den, 1e-6)[..., None], den
 
 
+def _tent(a, r):
+    """Box filter applied twice: a window that fades to zero at its edge instead of cutting."""
+    h = max(1, r // 2)
+    return box(box(a, h), h)
+
+
 def _local_mean(I, weight, r, widen=(4, 16)):
-    """Weighted local mean of I, widened where no weighted pixel was close enough."""
-    M, den = _normalised_mean(I, weight, r)
-    for k in widen:
-        missing = den < 1e-3
-        if not missing.any():
-            break
-        M2, den2 = _normalised_mean(I, weight, k * r)
-        M[missing], den[missing] = M2[missing], den2[missing]
-    return M, den
+    """Weighted local mean of I that reaches further where no weighted pixel is close. Every range is
+    computed with fading windows and mixed with weights that drop with the range (1, 0.1, 0.01...), so
+    near pixels dominate where they exist and the result changes smoothly where they run out (a hard
+    switch, or a window with hard edges, draws rectangles). Also returns the largest coverage found
+    (0 = no weighted pixel at any range)."""
+    num = _tent(I * weight[..., None], r)
+    den = _tent(weight, r)
+    reach = den.copy()
+    for i, k in enumerate(widen, 1):
+        c = 10.0 ** (-i)
+        d2 = _tent(weight, k * r)
+        num += c * _tent(I * weight[..., None], k * r)
+        den += c * d2
+        reach = np.maximum(reach, d2)
+    return num / np.maximum(den, 1e-12)[..., None], reach
 
 
 def colour_alpha(img: np.ndarray, alpha: np.ndarray, min_contrast: float = 35.0, max_noise: float = 6.0) -> np.ndarray:
@@ -197,6 +222,58 @@ def colour_alpha(img: np.ndarray, alpha: np.ndarray, min_contrast: float = 35.0,
     return np.clip(np.round(out * 255), 0, 255).astype(np.uint8)
 
 
+def open_background_gaps(img: np.ndarray, alpha: np.ndarray, tol: float = 20.0, ring_min: float = 70.0,
+                         max_frac: float = 2e-4) -> np.ndarray:
+    """Background seen through jewellery, between fingers... that the model called solid: small patches
+    with the background's colour, flat, inside the subject, whose surroundings are clearly not
+    background-coloured (gold links, skin, shadow). A pearl's highlight also has the background's colour
+    but sits on the pale pearl (surroundings close to the background): it stays. Big patches (a white
+    garment) stay too."""
+    I = np.asarray(img, dtype=np.float64)[..., :3]
+    a = np.asarray(alpha)
+    h, w = a.shape
+    f = max(1, int(np.ceil(max(h, w) / 700)))
+    Is, As = I[::f, ::f], a[::f, ::f] / 255.0
+    r = max(8, round(0.015 * max(Is.shape[:2])))
+    B, den = _local_mean(Is, (As < 0.03).astype(np.float64), r, widen=(4, 16, 64))
+    if (den < 1e-3).all():
+        return a.copy()
+    B = np.repeat(np.repeat(B, f, 0), f, 1)[:h, :w]
+    dist = np.sqrt(((I - B) ** 2).sum(-1))
+    cand = (dist < tol) & (a >= 128)
+    out = a.copy()
+    if not cand.any():
+        return out
+    lum = I @ GREY_W
+    ys, xs = np.nonzero(cand)
+    y0, y1, x0, x1 = ys.min(), ys.max() + 1, xs.min(), xs.max() + 1
+    lab, sizes = _components(cand[y0:y1, x0:x1])
+    limit = max(400, max_frac * h * w)
+    from PIL import Image, ImageFilter
+    for i, size in enumerate(sizes):
+        if size < 6 or size > limit:
+            continue
+        m = lab == i + 1
+        my, mx = np.nonzero(m)
+        by0, by1 = max(0, my.min() - 4), min(m.shape[0], my.max() + 5)
+        bx0, bx1 = max(0, mx.min() - 4), min(m.shape[1], mx.max() + 5)
+        sub = m[by0:by1, bx0:bx1]
+        grown = np.asarray(Image.fromarray((sub * 255).astype(np.uint8)).filter(ImageFilter.MaxFilter(7))) > 0
+        ring = grown & ~sub
+        gy, gx = y0 + by0, x0 + bx0
+        dsub = dist[gy:gy + sub.shape[0], gx:gx + sub.shape[1]]
+        if not ring.any() or np.median(dsub[ring]) < ring_min:
+            continue
+        if lum[gy:gy + sub.shape[0], gx:gx + sub.shape[1]][sub].std() > 8:
+            continue
+        # soft edge: the closer to the background colour, the more transparent
+        near = np.asarray(Image.fromarray((sub * 255).astype(np.uint8)).filter(ImageFilter.MaxFilter(5))) > 0
+        soft = np.clip((dsub - tol / 2) / (2 * tol), 0, 1)
+        o = out[gy:gy + sub.shape[0], gx:gx + sub.shape[1]]
+        o[near] = np.minimum(o[near], np.round(soft[near] * 255)).astype(np.uint8)
+    return out
+
+
 def decontaminate(img: np.ndarray, alpha: np.ndarray) -> np.ndarray:
     """Estimate the foreground colour F of edge pixels, I = a·F + (1-a)·B, with B the old background
     colour averaged from nearby fully transparent pixels. Solid subject pixels are returned unchanged."""
@@ -205,13 +282,7 @@ def decontaminate(img: np.ndarray, alpha: np.ndarray) -> np.ndarray:
     h, w = a.shape
     r = max(8, round(0.015 * max(h, w)))
     sure_bg = (a < 0.05).astype(np.float64)
-    B, den = _normalised_mean(I, sure_bg, r)
-    for rr in (4 * r, 16 * r):  # widen where no background pixel was close enough
-        missing = den < 1e-3
-        if not missing.any():
-            break
-        B2, den2 = _normalised_mean(I, sure_bg, rr)
-        B[missing], den[missing] = B2[missing], den2[missing]
+    B, den = _local_mean(I, sure_bg, r)   # widened smoothly where no background pixel is close
     B = np.where((den < 1e-3)[..., None], I, B)
     F = (I - (1 - a[..., None]) * B) / np.maximum(a, 0.15)[..., None]
     sure_fg = (a > 0.95).astype(np.float64)

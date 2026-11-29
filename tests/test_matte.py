@@ -149,3 +149,65 @@ def test_colour_alpha_leaves_busy_backgrounds_to_the_model():
     busy = np.clip(busy, 0, 255).astype(np.uint8)
     assert np.abs(colour_alpha(busy, model).astype(int) - model).mean() < 2
 
+
+
+def test_clean_keeps_a_hole_that_shows_something_else_than_the_subject_around_it():
+    """Background seen between two fingers is a real hole; a hole showing the same fur is a model miss."""
+    size = 300
+    img = np.full((size, size, 3), 235, np.uint8)              # light studio background
+    m = _disc(size=size, r=100, c=(150, 150)).copy()
+    img[m > 0] = (120, 80, 50)                                  # skin
+    img[140:160, 140:160] = (225, 225, 228)                     # background seen through a gap
+    m[140:160, 140:160] = 0
+    img[60:70, 140:150] = (120, 80, 50)                         # a model miss inside skin
+    m[60:70, 140:150] = 0
+    out = clean_islands(m, img=img)
+    assert out[150, 150] == 0
+    assert out[65, 145] == 255
+
+
+def _bracelet_scene():
+    h, w = 400, 400
+    img = np.full((h, w, 3), 236, np.uint8)
+    alpha = np.zeros((h, w), np.uint8)
+    alpha[:, 200:] = 255
+    img[:, 200:] = (110, 75, 50)                                # arm
+    y, x = np.mgrid[0:h, 0:w]
+    gaps = []
+    for k, cy in enumerate(range(40, 360, 40)):                 # a chain hanging off the arm, links with gaps
+        cx = 170
+        ring = (np.hypot(y - cy, x - cx) < 18)
+        hole = (np.hypot(y - cy, x - cx) < 9)
+        img[ring & ~hole] = (190, 150, 70) if k % 2 else (90, 70, 40)   # gold / shadowed gold
+        alpha[ring] = 255                                       # the model calls the whole link solid
+        gaps.append((cy, cx))
+    pearl = np.hypot(y - 300, x - 260) < 16                     # a pearl on the arm, with a highlight
+    img[pearl] = (215, 213, 205)
+    img[np.hypot(y - 296, x - 256) < 5] = (236, 236, 237)
+    img[60:160, 250:380] = (234, 234, 236)                      # a big white garment on the arm
+    return img, alpha, gaps
+
+
+def test_background_seen_through_jewellery_is_opened():
+    from assistant.matte import open_background_gaps
+    img, alpha, gaps = _bracelet_scene()
+    out = open_background_gaps(img, alpha)
+    assert all(out[cy, cx] < 40 for cy, cx in gaps)
+    assert out[296, 256] == 255                                 # pearl highlight kept
+    assert (out[60:160, 250:380] == 255).all()                  # white garment kept
+    assert (out[:, 205:250] == 255).all()                       # arm kept
+
+
+def test_local_mean_has_no_seams_where_it_widens():
+    """Far from any weighted pixel the mean widens its window; the switch must not draw a visible edge."""
+    from assistant.matte import _local_mean
+    h, w = 60, 400
+    I = np.tile(np.linspace(100, 250, w), (h, 1))[..., None]
+    weight = np.zeros((h, w))
+    weight[:, :12] = 1
+    weight[:, 140:170] = 1                                    # within the widest reach
+    M, reach = _local_mean(I, weight, 8)
+    covered = reach[30] > 0
+    row = M[30, :, 0]
+    jumps = np.abs(np.diff(row))[covered[1:] & covered[:-1]]
+    assert covered[:250].all() and jumps.max() < 3
