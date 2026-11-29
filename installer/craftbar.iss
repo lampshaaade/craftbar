@@ -280,11 +280,40 @@ begin
   end;
 end;
 
-{ A CraftBar installation (complete, or interrupted before the code arrived) }
+const
+  KeptMarker = 'craftbar-kept.txt';
+
+{ What an uninstall left behind on purpose: the marker it wrote, plus only models, outputs and logs. }
+function IsKeptLeftover(const Dir: String): Boolean;
+var
+  F: TFindRec;
+begin
+  Result := FileExists(AddBackslash(Dir) + KeptMarker);
+  if not Result then
+    Exit;
+  if FindFirst(AddBackslash(Dir) + '*', F) then
+  try
+    repeat
+      if (F.Name <> '.') and (F.Name <> '..') and (CompareText(F.Name, KeptMarker) <> 0) and
+         (CompareText(F.Name, 'models') <> 0) and (CompareText(F.Name, 'outputs') <> 0) and
+         (CompareText(F.Name, 'logs') <> 0) then
+      begin
+        Result := False;
+        Break;
+      end;
+    until not FindNext(F);
+  finally
+    FindClose(F);
+  end;
+end;
+
+{ A CraftBar folder: an installation (complete, or interrupted before the code arrived), or what an
+  uninstall kept (models, images): a reinstall goes back there and reuses them. }
 function InstallExistsIn(const Dir: String): Boolean;
 begin
   Result := FileExists(AddBackslash(Dir) + 'CraftBar\pyproject.toml') or
-            FileExists(AddBackslash(Dir) + 'setup\engine.ps1');
+            FileExists(AddBackslash(Dir) + 'setup\engine.ps1') or
+            IsKeptLeftover(Dir);
 end;
 
 function IsEmptyDir(const Dir: String): Boolean;
@@ -985,6 +1014,8 @@ var
 begin
   if CurStep = ssPostInstall then
   begin
+    { this folder is an installation again }
+    DeleteFile(ExpandConstant('{app}\') + KeptMarker);
     // the installer keeps a copy of itself in the install folder: CraftBar runs it for its updates
     Src := ExpandConstant('{srcexe}');
     Dest := ExpandConstant('{app}\CraftBar-Setup.exe');
@@ -1090,6 +1121,29 @@ begin
     Log('kept ' + Name + ': not created by this installation');
 end;
 
+{ Something stays in the folder (kept models or images, or files of the user): a marker lists it, so
+  that a reinstall in this folder recognises it as CraftBar's instead of going into a subfolder. }
+procedure WriteKeptMarker;
+var
+  F: TFindRec;
+  Text: String;
+begin
+  Text := '';
+  if FindFirst(ExpandConstant('{app}\*'), F) then
+  try
+    repeat
+      { the uninstaller's own files are still there now and go away after this step }
+      if (F.Name <> '.') and (F.Name <> '..') and (CompareText(F.Name, KeptMarker) <> 0) and
+         (CompareText(Copy(F.Name, 1, 5), 'unins') <> 0) then
+        Text := Text + F.Name + #13#10;
+    until not FindNext(F);
+  finally
+    FindClose(F);
+  end;
+  if Text <> '' then
+    SaveStringToFile(ExpandConstant('{app}\') + KeptMarker, Text, False);
+end;
+
 procedure CurUninstallStepChanged(CurUninstallStep: TUninstallStep);
 var
   DeleteModels, DeleteOutputs: Boolean;
@@ -1127,6 +1181,7 @@ begin
   begin
     { the setup folder's files are removed by the uninstaller itself; drop what is left }
     DeleteDir('setup');
-    RemoveDir(ExpandConstant('{app}'));
+    if not RemoveDir(ExpandConstant('{app}')) then
+      WriteKeptMarker;
   end;
 end;
