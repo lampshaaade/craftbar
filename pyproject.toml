@@ -1,8 +1,13 @@
 [project]
-name = "photocraft-assistant"
+name = "barre-ia"
 version = "0.1.0"
+description = "A local, Photoshop-style AI contextual bar for PhotoCraft, powered by ComfyUI"
+license = "MIT"
 requires-python = ">=3.12"
 dependencies = ["pywebview>=5", "websocket-client>=1.7", "pillow>=10", "numpy>=1.26"]
+
+[project.optional-dependencies]
+dev = ["pytest>=8", "pyflakes>=3"]
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]

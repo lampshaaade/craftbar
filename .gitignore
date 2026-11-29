@@ -5,3 +5,5 @@ __pycache__/
 .pytest_cache/
 scratch/
 graphify-out/
+config.toml
+*.part
