@@ -26,7 +26,9 @@ function render() {
     input.placeholder = mode === "expand" ? "Ajoutez une consigne (facultatif)…"
                       : mode === "result" ? "Modifiez la consigne et relancez…" : st.placeholder;
   }
-  $$("#variants button").forEach((b) => b.classList.toggle("sel", +b.dataset.n === st.variants));
+  $$("#variants button, #nvar button").forEach((b) => b.classList.toggle("sel", +b.dataset.n === st.variants));
+  // the count only matters for actions that make variants (not a text selection)
+  $("#nvar").hidden = !promptLike || (mode === "prompt" && st.action === "select_by_text");
   requestAnimationFrame(fit);
 }
 

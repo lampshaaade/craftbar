@@ -57,7 +57,7 @@ class App:
         self.shown = False
         self.hidden_by_user = False
         self.last_sel = None
-        self.variants = 3
+        self.variants = _load_settings().get("variants", 3)
         self.session_text = ""
         self.dragging = False
         self.busy_until = 0.0
@@ -370,6 +370,7 @@ class Api:
     # settings
     def set_variations(self, n):
         self._app.variants = max(1, min(4, int(n)))
+        _save_settings(variants=self._app.variants)
 
     def set_hair_refine(self, on):
         self._app.actions.hair_refine = bool(on)
@@ -388,6 +389,25 @@ class Api:
 
     def hide(self):
         self._app.hidden_by_user = True
+
+
+SETTINGS = Path("H:/AI/photocraft-bridge/barre_settings.json")
+
+
+def _load_settings() -> dict:
+    try:
+        return json.loads(Path(SETTINGS).read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return {}
+
+
+def _save_settings(**values):
+    data = _load_settings()
+    data.update(values)
+    try:
+        Path(SETTINGS).write_text(json.dumps(data), encoding="utf-8")
+    except OSError:
+        pass   # a setting that cannot be saved only lasts for this run
 
 
 def ensure_console_streams(log_path):

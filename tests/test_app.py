@@ -278,3 +278,12 @@ def test_resize_does_not_reveal_a_hidden_bar(monkeypatch):
     app.window = Win()
     Api(app).resize(300, 48)
     assert fake.visible is False
+
+
+def test_variant_count_is_remembered_between_launches(tmp_path, monkeypatch):
+    import assistant.app as appmod
+    monkeypatch.setattr(appmod, "SETTINGS", tmp_path / "barre.json")
+    app = App()
+    assert app.variants == 3                     # first launch: default
+    Api(app).set_variations(1)
+    assert App().variants == 1                   # next launch: the user's choice
