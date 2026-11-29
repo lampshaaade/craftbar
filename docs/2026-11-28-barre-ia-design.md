@@ -144,3 +144,12 @@ Les 3 variantes sont générées l'une après l'autre (graines différentes), et
 - **Sujet** = le calque actif détouré ; **fond** = le calque juste en dessous. Le fond est mesuré là où le sujet ne le couvre pas.
 - **Sans IA** : transfert statistique en Lab, avec des limites « compositing » pour transposer l'écart d'éclairage sans recopier les couleurs : balance des blancs à la moitié de l'écart, contraste ×0,6 à ×1,6, saturation ×0,7 à ×1,4. Le résultat est un calque (« Sujet harmonisé » ou « Fond harmonisé ») placé au-dessus du calque corrigé, avec le masque du sujet le cas échéant.
 - **IA Qwen** : retouche légère (img2img) avec la fin du planning Turbo, 2 à 6 pas selon l'intensité. Le masque couvre le sujet, ou le fond hors du cœur du sujet. La consigne cite les aspects cochés. 3 variantes.
+
+## Ajout du 29/11/2026 : Harmoniser en calques de réglage (validé par l'utilisateur)
+
+- **Nouveau mode de résultat par défaut** : « Calques de réglage ». Il crée, écrêtés sur le calque corrigé (dans cet ordre) :
+  - **Courbes** « Harmo · Densité/Définition » : une droite qui accorde la luminosité moyenne et le contraste ;
+  - **Balance des couleurs** « Harmo · Balance des blancs », par zone tonale (ombres, tons moyens, hautes lumières) : la moitié de l'écart de dominante, triplets recentrés pour ne pas buter à ±100 ;
+  - **Teinte/Saturation** « Harmo · Saturation » : la saturation globale.
+- **Valeurs réglées en boucle fermée** : on crée le calque, on exporte la composition, on mesure dans la région visée, on corrige avec `layer.setAdjustment`, jusqu'à 4 passes. Les formules internes de PhotoCraft ne sont pas documentées, donc la boucle fonctionne quelles qu'elles soient (testée contre un faux PhotoCraft aux gains inconnus).
+- Le mode « Pixels » (calque fusionné) et l'option IA Qwen restent disponibles. Le réglage par gamme de couleurs dans Teinte/Saturation est reporté.

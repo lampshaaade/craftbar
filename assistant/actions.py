@@ -276,10 +276,11 @@ class Actions:
 
     def harmonize(self, direction: str = "subject", density: bool = True, definition: bool = True, wb: bool = True,
                   saturation: bool = True, strength: float = 0.7, use_ai: bool = False, n: int = 3,
-                  progress: Progress = None) -> ActionResult:
+                  progress: Progress = None, output: str = "layers") -> ActionResult:
         """Match the colours of the cut-out active layer and the layer right below it.
         direction 'subject' adjusts the subject to the background, 'background' the reverse.
-        The result is a new layer right above the adjusted one; nothing is changed in place."""
+        output 'layers': editable adjustment layers (Curves, Color Balance, Hue/Saturation) clipped to
+        the adjusted layer; 'pixels': a new baked layer above it. Nothing is changed in place."""
         from .color import transfer
         st = self._doc()
         aspects = [k for k, on in (("density", density), ("definition", definition), ("wb", wb),
@@ -314,6 +315,17 @@ class Actions:
             s = VariationSession(self.pc, list(st.layer_ids), (0, 0), name, layer_mask, make=rebuild(""),
                                  rebuild=rebuild, above=above)
             return ActionResult(True, "", self._generate(s, n, progress, "Harmonisation"))
+
+        if output == "layers":
+            from . import adjust
+            target, tmask, rmask = (subj_id, subj_core, bg_area) if direction == "subject" \
+                else (bg_id, bg_area, subj_core)
+            if progress:
+                progress(0.0, "Réglages en cours…")
+            created = adjust.harmonize_with_layers(self.pc, st.index, target, tmask, rmask, density=density,
+                                                   definition=definition, wb=wb, saturation=saturation,
+                                                   strength=strength)
+            return ActionResult(True, f"{len(created)} calques de réglage créés (modifiables)")
 
         from .color import NATURAL
         opts = dict(density=density, definition=definition, wb=wb, saturation=saturation, **NATURAL)

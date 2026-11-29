@@ -81,3 +81,19 @@ def test_live_export_layer_rgba_keeps_the_mask_as_alpha(pc_doc):
     im = pc.export_layer_rgba(idx, lid)
     assert im.mode == "RGBA" and im.size == (1024, 1024)
     assert im.getpixel((200, 200))[3] >= 250 and im.getpixel((10, 10))[3] == 0   # masks round to 254
+
+
+def test_live_add_and_set_clipped_adjustment(pc_doc):
+    pc, idx = pc_doc
+    base = pc.state().active_layer
+    lid = pc.add_adjustment(idx, "colorBalance", {"midtones": [30, 0, -30], "shadows": [0, 0, 0],
+                                                   "highlights": [0, 0, 0], "preserveLuminosity": True},
+                            base, "Test CB")
+    layer = next(l for l in pc.run("document.inspect", {"document": idx})["layers"] if l["id"] == lid)
+    assert layer["kind"] == "Adjustment" and layer["name"] == "Test CB"
+    before = pc.export_composite(idx).getpixel((512, 512))
+    pc.set_adjustment(lid, {"midtones": [-60, 0, 60]})
+    layer = next(l for l in pc.run("document.inspect", {"document": idx})["layers"] if l["id"] == lid)
+    assert layer["adjustment"]["params"]["midtones"][0] == -60
+    after = pc.export_composite(idx).getpixel((512, 512))
+    assert after != before

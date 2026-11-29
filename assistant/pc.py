@@ -131,6 +131,21 @@ class PhotoCraft:
                 return i
         return None
 
+    def add_adjustment(self, doc: int, kind: str, params: dict, above_layer: int, name: str) -> int:
+        """New adjustment layer (colorBalance, hueSaturation, curves…) right above `above_layer`,
+        clipped to the layer below it (it joins an existing clip group). Returns its id."""
+        self.run("document.activate", {"document": doc})
+        before = {l["id"] for l in self.run("document.inspect", {"document": doc})["layers"]}
+        self.run("layer.select", {"layer": above_layer})
+        self.run(f"layer.newAdjustmentLayer.{kind}", {**params, "clipToPrevious": True, "name": name})
+        new = [l["id"] for l in self.run("document.inspect", {"document": doc})["layers"] if l["id"] not in before]
+        if not new:
+            raise RuntimeError("Le calque de réglage n'a pas pu être créé")
+        return new[0]
+
+    def set_adjustment(self, layer_id: int, params: dict):
+        self.run("layer.setAdjustment", {"layer": layer_id, **params})
+
     def layer_below(self, doc: int, layer_id: int) -> int | None:
         """The layer right under `layer_id` in the stack (document.inspect lists the top layer first)."""
         ids = [l["id"] for l in self.run("document.inspect", {"document": doc})["layers"]]

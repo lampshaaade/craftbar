@@ -257,6 +257,7 @@ class Api:
                      density=bool(o.get("density", True)), definition=bool(o.get("definition", True)),
                      wb=bool(o.get("wb", True)), saturation=bool(o.get("saturation", True)),
                      strength=float(o.get("strength", 0.7)), use_ai=bool(o.get("ai", False)), n=a.variants,
+                     output=str(o.get("output", "layers")),
                      needs_comfy=bool(o.get("ai", False)))
 
     def generative_fill(self, text):

@@ -510,7 +510,7 @@ def _placed(pc):
 
 def test_harmonise_subject_to_background_warms_the_subject_above_it():
     pc = HarmoPC()
-    r = Actions(pc, FakeComfy()).harmonize("subject", strength=1.0, **OPTS)
+    r = Actions(pc, FakeComfy()).harmonize("subject", strength=1.0, output="pixels", **OPTS)
     assert r.ok, r.message_fr
     p = _placed(pc)[0]
     assert p[4] == "Sujet harmonisé" and p[6] == 7            # right above the subject
@@ -522,7 +522,7 @@ def test_harmonise_subject_to_background_warms_the_subject_above_it():
 
 def test_harmonise_background_to_subject_adds_a_layer_above_the_background():
     pc = HarmoPC()
-    r = Actions(pc, FakeComfy()).harmonize("background", strength=1.0, **OPTS)
+    r = Actions(pc, FakeComfy()).harmonize("background", strength=1.0, output="pixels", **OPTS)
     assert r.ok
     p = _placed(pc)[0]
     assert p[4] == "Fond harmonisé" and p[6] == 3               # above the background, under the subject
@@ -556,3 +556,25 @@ def test_harmonise_with_ai_runs_a_light_partial_denoise_on_the_subject():
     assert m[50, 100] >= 200 and m[5, 5] <= 50                 # only the subject is reworked
     p = _placed(pc)[0]
     assert p[6] == 7 and p[4] == "Sujet harmonisé (IA)"
+
+
+def test_harmonise_as_adjustment_layers_targets_the_right_layer_and_regions(monkeypatch):
+    import assistant.adjust as adj
+    seen = {}
+
+    def fake(pc, doc, target_layer, target_mask, ref_mask, **opts):
+        seen.update(target_layer=target_layer, tm=target_mask, rm=ref_mask, opts=opts)
+        return [101, 102, 103]
+
+    monkeypatch.setattr(adj, "harmonize_with_layers", fake)
+    pc = HarmoPC()
+    r = Actions(pc, FakeComfy()).harmonize("subject", strength=0.6, output="layers", **OPTS)
+    assert r.ok and "3 calques de réglage" in r.message_fr
+    assert seen["target_layer"] == 7
+    assert seen["tm"][50, 100] and not seen["tm"][5, 5]          # subject core
+    assert seen["rm"][5, 5] and not seen["rm"][50, 100]          # background outside the subject
+    assert seen["opts"]["strength"] == 0.6
+    assert "place_layer" not in pc.names()                       # nothing baked
+
+    r = Actions(HarmoPC(), FakeComfy()).harmonize("background", output="layers", **OPTS)
+    assert seen["target_layer"] == 3 and seen["tm"][5, 5] and seen["rm"][50, 100]

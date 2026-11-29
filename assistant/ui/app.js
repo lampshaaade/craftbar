@@ -84,12 +84,17 @@ document.addEventListener("click", (e) => {
     $$(".seg button").forEach((x) => x.classList.toggle("sel", x === b));
     return;
   }
+  if (b.dataset.out) {
+    $$(".seg2 button").forEach((x) => x.classList.toggle("sel", x === b));
+    return;
+  }
   if (b.id === "h-apply") {
     const dir = $(".seg button.sel").dataset.dir;
     api().harmonize({
       direction: dir, density: $("#h-density").checked, definition: $("#h-definition").checked,
       wb: $("#h-wb").checked, saturation: $("#h-saturation").checked,
       strength: +$("#h-strength").value / 100, ai: $("#h-ai").checked,
+      output: $(".seg2 button.sel").dataset.out,
     });
     $("#harmo").hidden = true;
     return fit();

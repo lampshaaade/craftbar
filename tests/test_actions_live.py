@@ -144,7 +144,7 @@ def test_live_harmonize_subject_to_background(env):
     pc, a, idx = env
     subject = _cutout_on_generated_background(pc, a)
     _snap(pc, idx, "harmo_before.png")
-    r = a.harmonize("subject", strength=0.8)
+    r = a.harmonize("subject", strength=0.8, output="pixels")
     assert r.ok, r.message_fr
     ids = [l["id"] for l in pc.run("document.inspect", {"document": idx})["layers"]]
     assert ids.index(r.session.layer_id) == ids.index(subject) - 1      # right above the subject
@@ -154,7 +154,7 @@ def test_live_harmonize_subject_to_background(env):
 def test_live_harmonize_background_to_subject_and_ai(env):
     pc, a, idx = env
     subject = _cutout_on_generated_background(pc, a)
-    r = a.harmonize("background", strength=0.8)
+    r = a.harmonize("background", strength=0.8, output="pixels")
     assert r.ok, r.message_fr
     _snap(pc, idx, "harmo_bg_to_subject.png")
     pc.delete_layer(idx, r.session.layer_id)
@@ -162,3 +162,27 @@ def test_live_harmonize_background_to_subject_and_ai(env):
     r = a.harmonize("subject", strength=0.6, use_ai=True, n=1)
     assert r.ok, r.message_fr
     _snap(pc, idx, "harmo_subject_ai.png")
+
+
+def test_live_harmonize_as_adjustment_layers(env):
+    import numpy as np
+    from assistant.adjust import CB_NAME, CURVES_NAME, SAT_NAME, lum
+    pc, a, idx = env
+    subject = _cutout_on_generated_background(pc, a)
+    subj = np.asarray(pc.export_layer_rgba(idx, subject).getchannel("A")) >= 200
+    before = np.asarray(pc.export_composite(idx), dtype=float)
+    r = a.harmonize("subject", strength=0.7)
+    assert r.ok, r.message_fr
+    layers = pc.run("document.inspect", {"document": idx})["layers"]
+    adj = [l for l in layers if l["kind"] == "Adjustment"]
+    assert [l["name"] for l in adj] == [SAT_NAME, CB_NAME, CURVES_NAME]        # top first
+    assert all(l["clipped"] for l in adj)
+    ids = [l["id"] for l in layers]
+    assert ids.index(adj[-1]["id"]) == ids.index(subject) - 1                   # stacked right on the subject
+    after = np.asarray(pc.export_composite(idx), dtype=float)
+    assert np.allclose(lum(after)[~subj & (lum(before) > -1)][:5000], lum(before)[~subj][:5000], atol=1)  # background untouched
+    assert abs(lum(after)[subj].mean() - lum(before)[subj].mean()) > 1         # the subject did change
+    _snap(pc, idx, "harmo_layers.png")
+    for l in adj:
+        print(l["name"], l["adjustment"]["params"] if l["adjustment"]["kind"] != "hueSaturation"
+              else l["adjustment"]["params"]["saturation"])
