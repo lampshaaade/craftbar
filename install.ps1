@@ -45,7 +45,7 @@ $PhotoCraftUrl = 'https://github.com/storytold/photocraft/releases/download/v0.2
 $SevenZipUrl = 'https://www.7-zip.org/a/7zr.exe'
 # Windows' own tools (another curl or tar on the PATH, e.g. Git's, may behave differently)
 $Curl = Join-Path $env:SystemRoot 'System32\curl.exe'
-$Tar = Join-Path $env:SystemRoot 'System32	ar.exe'
+$Tar = Join-Path $env:SystemRoot 'System32\tar.exe'
 
 $HF = 'https://huggingface.co'
 $Models = @(
