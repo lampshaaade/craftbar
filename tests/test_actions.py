@@ -765,7 +765,7 @@ class PlateComfy(FakeComfy):
 
 
 def test_generated_background_layer_holds_only_the_background():
-    """The new layer is a clean plate: where the subject was, background continues (the subject's
+    """The kept layer is a clean plate: where the subject was, background continues (the subject's
     own layer stays above it)."""
     pc = SubjectPC()
     placed_imgs = []
@@ -775,8 +775,57 @@ def test_generated_background_layer_holds_only_the_background():
         placed_imgs.append(image)
         return orig(doc, image, xy, name, mask, above_layer)
     pc.place_layer = place
-    Actions(pc, PlateComfy()).generate_background("une plage", n=1)
-    plate = placed_imgs[0].convert("RGB")
+    r = Actions(pc, PlateComfy()).generate_background("une plage", n=1)
+    r.session.finalize()                                           # the user keeps it
+    plate = placed_imgs[-1].convert("RGB")
     r, g, b = plate.getpixel((110, 55))                            # centre of the subject
     assert (r, g, b) != (200, 120, 40) and g > r                   # background continues, not the subject
     assert plate.getpixel((5, 5)) != (200, 120, 40)
+
+
+def _qwen_runs(comfy):
+    return sum(1 for p in comfy.prompts if any(n["class_type"] == "SamplerCustomAdvanced" for n in p.values()))
+
+
+def _capture_places(pc):
+    placed = []
+    orig = pc.place_layer
+
+    def place(doc, image, xy, name, mask=None, above_layer=None):
+        placed.append(image)
+        return orig(doc, image, xy, name, mask, above_layer)
+    pc.place_layer = place
+    return placed
+
+
+def test_background_variants_are_made_in_one_pass_each():
+    """Browsing variants needs no clean plate (the subject covers that area): one Qwen run per variant."""
+    pc = SubjectPC()
+    comfy = PlateComfy()
+    r = Actions(pc, comfy).generate_background("une plage", n=3)
+    assert _qwen_runs(comfy) == 3
+    assert r.session.needs_finish
+
+
+def test_finishing_cleans_only_the_kept_variant_once():
+    pc = SubjectPC()
+    comfy = PlateComfy()
+    placed = _capture_places(pc)
+    r = Actions(pc, comfy).generate_background("une plage", n=3)
+    s = r.session
+    s.show(2)
+    old = s.layer_id
+    s.finalize(keep_selected=3)                                  # the user went on to layer 3
+    assert _qwen_runs(comfy) == 4                                 # one plate pass, for variant 3 only
+    assert placed[-1].convert("RGB").getpixel((110, 55)) != (200, 120, 40)   # subject gone from the plate
+    assert s.layer_id != old and ("delete_layer", s.doc, old) in pc.calls
+    assert pc.calls[-1] == ("run", "layer.select", {"layer": 3})  # the user's selection is given back
+    assert not s.needs_finish
+    s.finalize(keep_selected=3)
+    assert _qwen_runs(comfy) == 4                                 # nothing more to do
+
+
+def test_other_generations_need_no_finishing():
+    pc = FakePC(_state())
+    r = Actions(pc, FakeComfy()).generate_image("a lighthouse", n=1)
+    assert not r.session.needs_finish

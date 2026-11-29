@@ -161,6 +161,12 @@ class App:
             mine = next((x for x in list(self.sessions) if x.layer_id == st.active_layer), None)
             if mine is not None and mine is not self.session and st.active_layer != self.dismissed:
                 self.session = mine
+        # a generated background the user moved away from: finish the variant kept (clean plate)
+        if st and not self.busy and not was_busy:
+            left = next((x for x in list(self.sessions) if getattr(x, "needs_finish", False)
+                         and x.layer_id in st.layer_ids and st.active_layer != x.layer_id), None)
+            if left is not None:
+                self._finish(left, st.active_layer)
         session = self.session  # one consistent view: other threads may replace it meanwhile
         # layer ids are unique within a PhotoCraft run, so they identify the session's document
         # whatever its tab index (tabs get reordered or closed)
@@ -192,6 +198,17 @@ class App:
             self.pushed = payload
             self.pushed_at = time.time()
             self.js(payload)
+
+    def _finish(self, session, keep_selected):
+        """Last step of the variant kept (generated background: the scene behind the subject)."""
+        def finish(progress=None):
+            cb = (lambda f: progress(f, "Arrière-plan · décor derrière le sujet…")) if progress else None
+            closed = self.dismissed is not None and keep_selected is None
+            session.finalize(cb, keep_selected=keep_selected)
+            if closed:   # closed with ✕: the finished layer replaces it, its variants stay closed
+                self.dismissed = session.layer_id
+            return ActionResult(True, "")
+        self.run_action(finish)
 
     # ---- running actions ------------------------------------------------------
     def _progress(self, frac, label):
@@ -345,10 +362,13 @@ class Api:
     def close_result(self):
         """Hide the variants; they come back when their layer is selected again."""
         a = self._app
-        if a.session is not None:
-            a.dismissed = a.session.layer_id
+        s = a.session
+        if s is not None:
+            a.dismissed = s.layer_id
         a.session = None
         a.pushed = None
+        if s is not None and getattr(s, "needs_finish", False):
+            a._finish(s, None)
 
     def cancel(self):
         self._app.comfy.interrupt()

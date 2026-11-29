@@ -44,6 +44,27 @@ class VariationSession:
     doc: int | None = None
     behind: int | None = None   # layer id the result must sit right below (generated background)
     above: int | None = None    # layer id the result must sit right above (harmonised copy)
+    # optional last step done only for the variant the user keeps (generated background: the clean
+    # plate behind the subject); one entry per image: (finish(image, on_progress) -> image) or None
+    finishers: list = field(default_factory=list)
+
+    @property
+    def needs_finish(self) -> bool:
+        return 0 <= self.index < len(self.finishers) and self.finishers[self.index] is not None
+
+    def finalize(self, on_progress=None, keep_selected: int | None = None):
+        """Run the shown variant's last step and swap its layer in place; the user's selected layer
+        (keep_selected) is selected again afterwards."""
+        if not self.needs_finish or self.layer_id is None:
+            return
+        i = self.index
+        self.images[i] = self.finishers[i](self.images[i], on_progress)
+        self.finishers[i] = None
+        old = self.layer_id
+        doc = self._find_doc()
+        self.layer_id = self.pc.place_layer(doc, self.images[i], self.xy, self.name, self.mask, above_layer=old)
+        self.pc.delete_layer(doc, old)
+        self.pc.run("layer.select", {"layer": keep_selected if keep_selected not in (None, old) else self.layer_id})
 
     @property
     def count(self):
@@ -159,6 +180,8 @@ class Actions:
                 progress(0.0, lab)
             try:
                 s.images.append(s.make(seed, self._cb(progress, lab)))
+                fin = getattr(s.make, "finish", None)
+                s.finishers.append((lambda img, cb, f=fin, sd=seed: f(img, sd, cb)) if fin else None)
             except Exception:
                 if s.count > start and s.layer_id is not None:
                     break
@@ -324,12 +347,10 @@ class Actions:
         hole = alpha.point(lambda v: 255 if v > 5 else 0).filter(ImageFilter.MaxFilter(2 * (2 * e) + 1))
 
         def rebuild(t):
-            make_bg = qwen(t)
-
-            def make(seed, on_progress=None):
-                half = (lambda base: (lambda f: on_progress(base + f / 2))) if on_progress else (lambda base: None)
-                bg = make_bg(seed, half(0.0))
-                return self._clear_subject(bg, hole, t, seed, half(0.5))
+            # variants are browsed with the subject on top, which hides its own area: the clean plate
+            # (second pass) is only made for the variant kept (VariationSession.finalize)
+            make = qwen(t)
+            make.finish = lambda img, seed, cb: self._clear_subject(img, hole, t, seed, cb)
             return make
         s = VariationSession(self.pc, list(st.layer_ids), (0, 0), f"Arrière-plan : {text.strip()}", None,
                              make=rebuild(text), rebuild=rebuild, behind=st.active_layer)

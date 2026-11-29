@@ -287,3 +287,79 @@ def test_variant_count_is_remembered_between_launches(tmp_path, monkeypatch):
     assert app.variants == 3                     # first launch: default
     Api(app).set_variations(1)
     assert App().variants == 1                   # next launch: the user's choice
+
+
+class FinishSession(Session):
+    def __init__(self):
+        self.needs_finish = True
+        self.finalized = []
+
+    def finalize(self, on_progress=None, keep_selected=None):
+        self.finalized.append(keep_selected)
+        self.needs_finish = False
+
+
+def _run_now(app):
+    ran = []
+
+    def run_action(fn, *a, needs_comfy=True, **kw):
+        ran.append(fn)
+        fn(progress=None)
+    app.run_action = run_action
+    return ran
+
+
+def test_leaving_a_generated_background_finishes_the_kept_variant():
+    app = App()
+    s = FinishSession()
+    app.sessions = [s]
+    app.session = s
+    ran = _run_now(app)
+    st = _st([1, 2])
+    st.active_layer = 1                          # the user selected another layer
+    app.poll_pc = _poll(lambda: st)
+    app.tick()
+    assert s.finalized == [1] and len(ran) == 1
+
+
+def test_browsing_the_variants_does_not_finish_them():
+    app = App()
+    s = FinishSession()
+    app.sessions = [s]
+    app.session = s
+    _run_now(app)
+    st = _st([1, 2])
+    st.active_layer = 2                          # the generated layer is still selected
+    app.poll_pc = _poll(lambda: st)
+    app.tick()
+    assert s.finalized == []
+
+
+def test_closing_the_variants_finishes_the_kept_one():
+    app = App()
+    s = FinishSession()
+    app.sessions = [s]
+    app.session = s
+    _run_now(app)
+    Api(app).close_result()
+    assert s.finalized == [None]
+
+
+def test_variants_stay_closed_after_the_finishing_swap():
+    app = App()
+    s = FinishSession()
+
+    def finalize(on_progress=None, keep_selected=None):
+        s.finalized.append(keep_selected)
+        s.needs_finish = False
+        s.layer_id = 9                           # the finished layer replaced the old one
+    s.finalize = finalize
+    app.sessions = [s]
+    app.session = s
+    _run_now(app)
+    Api(app).close_result()
+    st = _st([1, 9])
+    st.active_layer = 9                          # the finished layer is now selected
+    app.poll_pc = _poll(lambda: st)
+    app.tick()
+    assert app.session is None                   # ✕ meant closed: the variants do not pop back
