@@ -211,3 +211,40 @@ def test_local_mean_has_no_seams_where_it_widens():
     row = M[30, :, 0]
     jumps = np.abs(np.diff(row))[covered[1:] & covered[:-1]]
     assert covered[:250].all() and jumps.max() < 3
+
+
+def test_opened_gaps_have_true_soft_edges_without_a_light_rim():
+    """Edge pixels of a gap mix gold and background: their alpha must follow that mix, else a light
+    rim of background stays around every hole."""
+    from PIL import ImageFilter
+    from assistant.matte import open_background_gaps
+    h, w = 300, 300
+    y, x = np.mgrid[0:h, 0:w]
+    bgc, gold = np.array([236.0, 236, 237]), np.array([150.0, 115, 55])
+    hard = (np.hypot(y - 150, x - 100) < 18).astype(np.uint8) * 255           # the hole in a link
+    truth = 1 - np.asarray(Image.fromarray(hard).filter(ImageFilter.GaussianBlur(1.5)), float) / 255
+    link = np.hypot(y - 150, x - 100) < 40
+    truth = np.where(link, truth, 0.0)
+    truth[:, 180:] = 1.0                                                       # the arm
+    colour = np.where(link[..., None] | (x[..., None] >= 180), gold, bgc)
+    img = (truth[..., None] * colour + (1 - truth[..., None]) * bgc).round().astype(np.uint8)
+    alpha = np.where(link | (x >= 180), 255, 0).astype(np.uint8)              # the model: link solid
+    out = open_background_gaps(img, alpha).astype(float) / 255
+    edge = link & (truth > 0.05) & (truth < 0.95)
+    assert np.abs(out[edge] - truth[edge]).mean() < 0.12
+    assert out[150, 100] < 0.05
+
+
+def test_a_shaded_pearl_highlight_is_not_a_hole():
+    """In shadow the pearl's body is darker (far from the background colour), but it stays a pale,
+    neutral body: its highlight is not background seen through the bracelet."""
+    from assistant.matte import open_background_gaps
+    img, alpha, gaps = _bracelet_scene()
+    y, x = np.mgrid[0:400, 0:400]
+    pearl = np.hypot(y - 340, x - 300) < 14
+    img[np.hypot(y - 340, x - 300) < 22] = (150, 110, 50)                    # gold setting around it
+    img[pearl] = (175, 172, 168)                                             # shaded pearl body
+    img[np.hypot(y - 337, x - 297) < 5] = (236, 236, 237)                    # its highlight
+    out = open_background_gaps(img, alpha)
+    assert out[337, 297] == 255
+    assert all(out[cy, cx] < 40 for cy, cx in gaps)

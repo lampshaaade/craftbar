@@ -196,8 +196,13 @@ class PhotoCraft:
         self.run("document.activate", {"document": doc})
         d = self.run("document.inspect", {"document": doc})
         tmp = self.run("file.new", {"width": d["width"], "height": d["height"], "background": "transparent"})["document"]
-        self.run("layer.copyToDocument", {"document": tmp, "source": doc, "layers": [layer_id]})
-        self.run("document.activate", {"document": tmp})
+        try:
+            self.run("layer.copyToDocument", {"document": tmp, "source": doc, "layers": [layer_id]})
+            self.run("document.activate", {"document": tmp})
+        except Exception:   # never leave an empty "Untitled" document behind
+            self.run("file.close", {"document": tmp})
+            self.run("document.activate", {"document": doc})
+            raise
         path = self._export_temp(tmp, doc)
         try:
             with Image.open(path) as im:

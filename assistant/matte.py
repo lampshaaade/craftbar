@@ -223,7 +223,7 @@ def colour_alpha(img: np.ndarray, alpha: np.ndarray, min_contrast: float = 35.0,
 
 
 def open_background_gaps(img: np.ndarray, alpha: np.ndarray, tol: float = 20.0, ring_min: float = 70.0,
-                         max_frac: float = 2e-4) -> np.ndarray:
+                         max_frac: float = 2e-4, pale_max: float = 0.55) -> np.ndarray:
     """Background seen through jewellery, between fingers... that the model called solid: small patches
     with the background's colour, flat, inside the subject, whose surroundings are clearly not
     background-coloured (gold links, skin, shadow). A pearl's highlight also has the background's colour
@@ -246,17 +246,23 @@ def open_background_gaps(img: np.ndarray, alpha: np.ndarray, tol: float = 20.0, 
         return out
     lum = I @ GREY_W
     ys, xs = np.nonzero(cand)
-    y0, y1, x0, x1 = ys.min(), ys.max() + 1, xs.min(), xs.max() + 1
-    lab, sizes = _components(cand[y0:y1, x0:x1])
-    limit = max(400, max_frac * h * w)
+    # a margin around the candidates: each hole's rim and the jewel around it must be reachable
+    y0, y1 = max(0, ys.min() - 12), min(h, ys.max() + 13)
+    x0, x1 = max(0, xs.min() - 12), min(w, xs.max() + 13)
     from PIL import Image, ImageFilter
-    for i, size in enumerate(sizes):
+    c_crop = cand[y0:y1, x0:x1]
+    # thin diagonal slivers (between a finger and the chin) only touch by corners: link them by 1 px
+    linked = np.asarray(Image.fromarray((c_crop * 255).astype(np.uint8)).filter(ImageFilter.MaxFilter(3))) > 0
+    lab, _ = _components(linked)
+    limit = max(1500, max_frac * h * w)
+    for i in range(lab.max()):
+        m = (lab == i + 1) & c_crop
+        size = int(m.sum())
         if size < 6 or size > limit:
             continue
-        m = lab == i + 1
         my, mx = np.nonzero(m)
-        by0, by1 = max(0, my.min() - 4), min(m.shape[0], my.max() + 5)
-        bx0, bx1 = max(0, mx.min() - 4), min(m.shape[1], mx.max() + 5)
+        by0, by1 = max(0, my.min() - 10), min(m.shape[0], my.max() + 11)
+        bx0, bx1 = max(0, mx.min() - 10), min(m.shape[1], mx.max() + 11)
         sub = m[by0:by1, bx0:bx1]
         grown = np.asarray(Image.fromarray((sub * 255).astype(np.uint8)).filter(ImageFilter.MaxFilter(7))) > 0
         ring = grown & ~sub
@@ -266,11 +272,27 @@ def open_background_gaps(img: np.ndarray, alpha: np.ndarray, tol: float = 20.0, 
             continue
         if lum[gy:gy + sub.shape[0], gx:gx + sub.shape[1]][sub].std() > 8:
             continue
-        # soft edge: the closer to the background colour, the more transparent
-        near = np.asarray(Image.fromarray((sub * 255).astype(np.uint8)).filter(ImageFilter.MaxFilter(5))) > 0
-        soft = np.clip((dsub - tol / 2) / (2 * tol), 0, 1)
+        # a pearl's highlight sits on a pale neutral body (even a shaded pearl): mostly light, unsaturated
+        # pixels around it; a hole is ringed by gold, skin or shadow
+        Iring = I[gy:gy + sub.shape[0], gx:gx + sub.shape[1]][ring]
+        pale = ((Iring.max(-1) - Iring.min(-1) < 35) & (Iring @ GREY_W > 120)).mean()
+        if pale > pale_max:
+            continue
+        # soft edge from the exact local mix: each edge pixel lies between the colour seen through the
+        # hole and the colour of the jewel/skin around it; its position between them is its opacity
+        Isub = I[gy:gy + sub.shape[0], gx:gx + sub.shape[1]]
+        hole_c = Isub[sub].mean(0)
+        # the jewel's own colour, a few pixels out (the first pixels around the hole are still mixed)
+        def grow_by(n):
+            return np.asarray(Image.fromarray((sub * 255).astype(np.uint8)).filter(ImageFilter.MaxFilter(2 * n + 1))) > 0
+        outer = grow_by(8) & ~grow_by(4) & (a[gy:gy + sub.shape[0], gx:gx + sub.shape[1]] >= 128)
+        around = outer & (dsub > ring_min)
+        rim_c = np.median(Isub[around if around.any() else ring], axis=0)
+        v = rim_c - hole_c
+        proj = np.clip(((Isub - hole_c) * v).sum(-1) / max((v * v).sum(), 1e-6), 0, 1)
+        near = grow_by(4)
         o = out[gy:gy + sub.shape[0], gx:gx + sub.shape[1]]
-        o[near] = np.minimum(o[near], np.round(soft[near] * 255)).astype(np.uint8)
+        o[near] = np.minimum(o[near], np.round(proj[near] * 255)).astype(np.uint8)
     return out
 
 
