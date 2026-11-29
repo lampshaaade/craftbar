@@ -127,7 +127,9 @@ class Actions:
         wf = "matte_hr_vitmatte" if self.hair_refine else "matte_hr"
         if progress:
             progress(0.0, "Préparation de la mémoire vidéo…")
-        self.comfy.make_room(4 if wf == "matte_hr" else 5)   # 2048-px matting needs room on a 10 GB card
+        # 2048-px matting peaks near 9 GB: on a 10 GB card any cached model makes it spill into shared
+        # memory and run 20x slower (80-130 s instead of 4-7 s), so it always starts from an empty card
+        self.comfy.make_room(9)
         out = self._run(wf, self._cb(progress, "Analyse du sujet…"), IMAGE=self._upload(img, "src"))
         raw = np.asarray(out.convert("L").resize(img.size, Image.BICUBIC))
         if raw.max() < 128:
