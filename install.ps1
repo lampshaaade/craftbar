@@ -221,7 +221,9 @@ if ($SkipModels) {
 } else {
     $list = $Models
     if (-not $SkipViTMatte) { $list += $ViTMatte }
-    $total = ($list | Measure-Object -Property Size -Sum).Sum / 1GB
+    $total = 0
+    foreach ($m in $list) { $total += $m.Size }   # Measure-Object cannot read hashtables in PowerShell 5.1
+    $total = $total / 1GB
     Info ("{0} files, {1:N1} GB in total" -f $list.Count, $total)
     foreach ($m in $list) { Get-Download $m.Url (Join-Path $ModelsDir $m.Path) $m.Size $m.Sha }
 }
