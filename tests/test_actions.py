@@ -471,20 +471,6 @@ def test_generate_background_needs_a_prompt():
     assert not r.ok and "arrière-plan" in r.message_fr
 
 
-def test_generate_background_masks_everything_but_the_subject_core():
-    pc = SubjectPC()
-    comfy = FakeComfy()
-    ups = _uploads(comfy)
-    Actions(pc, comfy).generate_background("une plage", n=1)
-    m = np.asarray(next(v for k, v in ups.items() if "_mask_" in k).resize((200, 100)))
-    assert m[5, 5] >= 200          # background: generated
-    assert m[55, 110] <= 50        # centre of the subject: kept
-    ref = next(v for k, v in ups.items() if "_ref_" in k).resize((200, 100)).convert("RGB")
-    assert ref.getpixel((5, 5)) == (128, 128, 128)       # background shown as the empty grey area
-    r, g, b = ref.getpixel((110, 55))
-    assert r > 150 and g < 160                            # the subject itself is visible
-
-
 def test_generate_background_layer_goes_right_behind_the_subject():
     pc = SubjectPC()
     r = Actions(pc, FakeComfy()).generate_background("une plage", n=2)
@@ -736,96 +722,26 @@ def test_remove_object_reports_numbered_steps():
     assert fr == sorted(fr) and fr[0] == 0.0                         # the bar fills step by step
 
 
-class PlateComfy(FakeComfy):
-    """Qwen keeps the subject in its core (as the real fill does: the core is not regenerated); the
-    background-only pass paints its mask in plain green."""
-
-    def __init__(self):
-        super().__init__()
-        self.ups = {}
-        self.upload = lambda img, name: self.ups.setdefault(name, img) and name
-
-    def run(self, prompt, on_progress=None):
-        self.prompts.append(prompt)
-        kinds = {n["class_type"] for n in prompt.values()}
-        loads = [n["inputs"]["image"] for n in prompt.values() if n["class_type"] == "LoadImage"]
-        if "BarreIA_LamaInpaint" in kinds:
-            img = self.ups[loads[0]].convert("RGB").copy()
-            mask = next(self.ups[n["inputs"]["image"]] for n in prompt.values()
-                        if n["class_type"] in ("LoadImageMask",) or (n["class_type"] == "LoadImage" and n["inputs"]["image"] != loads[0]))
-            img.paste((20, 200, 20), mask=mask.convert("L"))
-            return [img]
-        src = next(self.ups[x] for x in loads if "_img_" in x).convert("RGB").copy()
-        text = " ".join(str(v) for n in prompt.values() for v in n["inputs"].values() if isinstance(v, str))
-        if "no people" in text:                                    # the plate pass fills its mask
-            mask = next(self.ups[x] for x in loads + [n["inputs"]["image"] for n in prompt.values()
-                        if n["class_type"] == "LoadImageMask"] if "_mask_" in x)
-            src.paste((20, 200, 20), mask=mask.convert("L").resize(src.size))
-        return [src]                                               # the subject stays in the core
-
-
-def test_generated_background_layer_holds_only_the_background():
-    """The kept layer is a clean plate: where the subject was, background continues (the subject's
-    own layer stays above it)."""
+def test_generate_background_redraws_the_whole_image_seeing_the_subject():
+    """One pass: everything is regenerated (the layer holds the background alone), the model sees the
+    subject in its reference (the scene is laid out around it) and is told to remove it."""
     pc = SubjectPC()
-    placed_imgs = []
-    orig = pc.place_layer
-
-    def place(doc, image, xy, name, mask=None, above_layer=None):
-        placed_imgs.append(image)
-        return orig(doc, image, xy, name, mask, above_layer)
-    pc.place_layer = place
-    r = Actions(pc, PlateComfy()).generate_background("une plage", n=1)
-    r.session.finalize()                                           # the user keeps it
-    plate = placed_imgs[-1].convert("RGB")
-    r, g, b = plate.getpixel((110, 55))                            # centre of the subject
-    assert (r, g, b) != (200, 120, 40) and g > r                   # background continues, not the subject
-    assert plate.getpixel((5, 5)) != (200, 120, 40)
+    comfy = FakeComfy()
+    ups = _uploads(comfy)
+    Actions(pc, comfy).generate_background("une plage", n=1)
+    m = np.asarray(next(v for k, v in ups.items() if "_mask_" in k).resize((200, 100)))
+    assert m.min() >= 200                                   # the subject's area too
+    ref = next(v for k, v in ups.items() if "_ref_" in k).resize((200, 100)).convert("RGB")
+    assert ref.getpixel((5, 5)) == (128, 128, 128)
+    r, g, b = ref.getpixel((110, 55))
+    assert r > 150 and g < 160                              # the subject is visible to the model
+    text = " ".join(str(v) for p in comfy.prompts for n in p.values() for v in n["inputs"].values())
+    assert "Remove the main subject" in text and "une plage" in text
 
 
-def _qwen_runs(comfy):
-    return sum(1 for p in comfy.prompts if any(n["class_type"] == "SamplerCustomAdvanced" for n in p.values()))
-
-
-def _capture_places(pc):
-    placed = []
-    orig = pc.place_layer
-
-    def place(doc, image, xy, name, mask=None, above_layer=None):
-        placed.append(image)
-        return orig(doc, image, xy, name, mask, above_layer)
-    pc.place_layer = place
-    return placed
-
-
-def test_background_variants_are_made_in_one_pass_each():
-    """Browsing variants needs no clean plate (the subject covers that area): one Qwen run per variant."""
+def test_background_variants_take_one_pass_each():
     pc = SubjectPC()
-    comfy = PlateComfy()
-    r = Actions(pc, comfy).generate_background("une plage", n=3)
-    assert _qwen_runs(comfy) == 3
-    assert r.session.needs_finish
-
-
-def test_finishing_cleans_only_the_kept_variant_once():
-    pc = SubjectPC()
-    comfy = PlateComfy()
-    placed = _capture_places(pc)
-    r = Actions(pc, comfy).generate_background("une plage", n=3)
-    s = r.session
-    s.show(2)
-    old = s.layer_id
-    s.finalize(keep_selected=3)                                  # the user went on to layer 3
-    assert _qwen_runs(comfy) == 4                                 # one plate pass, for variant 3 only
-    assert placed[-1].convert("RGB").getpixel((110, 55)) != (200, 120, 40)   # subject gone from the plate
-    assert s.layer_id != old and ("delete_layer", s.doc, old) in pc.calls
-    assert pc.calls[-1] == ("run", "layer.select", {"layer": 3})  # the user's selection is given back
-    assert not s.needs_finish
-    s.finalize(keep_selected=3)
-    assert _qwen_runs(comfy) == 4                                 # nothing more to do
-
-
-def test_other_generations_need_no_finishing():
-    pc = FakePC(_state())
-    r = Actions(pc, FakeComfy()).generate_image("a lighthouse", n=1)
-    assert not r.session.needs_finish
+    comfy = FakeComfy()
+    Actions(pc, comfy).generate_background("une plage", n=3)
+    runs = sum(1 for p in comfy.prompts if any(n["class_type"] == "SamplerCustomAdvanced" for n in p.values()))
+    assert runs == 3

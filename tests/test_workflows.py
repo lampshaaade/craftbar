@@ -98,10 +98,7 @@ def test_live_each_workflow_runs(name):
         out[0].save(Path(r"H:\AI\outputs") / "live_fill_check.png")
 
 
-BG_TXT = ("Replace everything except the subject with this background: une plage. Keep the subject exactly "
-          "where it is, with the same size and pose. Match the lighting, perspective and colours, and add a "
-          "natural contact shadow under the subject.")
-
-
-def test_background_prompt():
-    assert prompts.background_prompt("  une plage ") == BG_TXT
+def test_background_prompt_is_an_edit_instruction():
+    """A description ("the background only") makes Qwen redraw the subject; "remove it" does not."""
+    t = prompts.background_prompt("  une plage ")
+    assert t.startswith("Remove the main subject") and "une plage." in t and "no people" in t

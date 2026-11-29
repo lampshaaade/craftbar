@@ -44,27 +44,6 @@ class VariationSession:
     doc: int | None = None
     behind: int | None = None   # layer id the result must sit right below (generated background)
     above: int | None = None    # layer id the result must sit right above (harmonised copy)
-    # optional last step done only for the variant the user keeps (generated background: the clean
-    # plate behind the subject); one entry per image: (finish(image, on_progress) -> image) or None
-    finishers: list = field(default_factory=list)
-
-    @property
-    def needs_finish(self) -> bool:
-        return 0 <= self.index < len(self.finishers) and self.finishers[self.index] is not None
-
-    def finalize(self, on_progress=None, keep_selected: int | None = None):
-        """Run the shown variant's last step and swap its layer in place; the user's selected layer
-        (keep_selected) is selected again afterwards."""
-        if not self.needs_finish or self.layer_id is None:
-            return
-        i = self.index
-        self.images[i] = self.finishers[i](self.images[i], on_progress)
-        self.finishers[i] = None
-        old = self.layer_id
-        doc = self._find_doc()
-        self.layer_id = self.pc.place_layer(doc, self.images[i], self.xy, self.name, self.mask, above_layer=old)
-        self.pc.delete_layer(doc, old)
-        self.pc.run("layer.select", {"layer": keep_selected if keep_selected not in (None, old) else self.layer_id})
 
     @property
     def count(self):
@@ -180,8 +159,6 @@ class Actions:
                 progress(0.0, lab)
             try:
                 s.images.append(s.make(seed, self._cb(progress, lab)))
-                fin = getattr(s.make, "finish", None)
-                s.finishers.append((lambda img, cb, f=fin, sd=seed: f(img, sd, cb)) if fin else None)
             except Exception:
                 if s.count > start and s.layer_id is not None:
                     break
@@ -296,33 +273,6 @@ class Actions:
                              layer_mask, make=rebuild(text), rebuild=rebuild)
         return ActionResult(True, "", self._generate(s, n, progress, "Remplissage"))
 
-    def _clear_subject(self, image: Image.Image, hole: Image.Image, text: str, seed: int,
-                       on_progress=None) -> Image.Image:
-        """`image` with the `hole` (where the subject stood) filled with background by a second Qwen
-        pass that sees the new background around it (LaMa turns a hole this big into grey mush)."""
-        # the model is shown a plain rectangle, not the subject's silhouette: a person-shaped hole makes
-        # it draw a person again whatever the prompt says; only the hole itself is kept afterwards
-        box = hole.getbbox()
-        if box is None:
-            return image.convert("RGB")
-        pad = round(0.04 * max(image.size))
-        x0, y0 = max(0, box[0] - pad), max(0, box[1] - pad)
-        x1, y1 = min(image.width, box[2] + pad), min(image.height, box[3] + pad)
-        rect = Image.new("L", image.size, 0)
-        rect.paste(255, (x0, y0, x1, y1))
-        fill = self._inpaint(image, rect, prompts.plate_prompt)
-        filled = fill(text)(seed, on_progress)
-        # the whole rectangle is kept: inside it the new pass is consistent with itself, and the model
-        # joins it to the scene at the rectangle's edge (a silhouette-shaped paste shows a tone seam);
-        # a soft border inside the rectangle hides the join
-        w, h = image.size
-        f = max(2, round(0.015 * max(w, h)))
-        inner = rect.filter(ImageFilter.MinFilter(2 * f + 1))
-        soft = inner.filter(ImageFilter.GaussianBlur(f / 2))
-        out = image.convert("RGB").copy()
-        out.paste(filled, mask=soft)
-        return out
-
     def generate_background(self, text: str, n: int = 3, progress: Progress = None) -> ActionResult:
         """A new background behind the active, cut-out layer (its transparency or mask defines the subject)."""
         st = self._doc()
@@ -333,25 +283,12 @@ class Actions:
         a = np.asarray(alpha)
         if a.min() >= 250 or a.max() < 128:  # fully opaque (not cut out) or empty
             return ActionResult(False, "Sélectionnez le calque détouré")
-        # generate everywhere but the subject's solid core, so the new background also runs
-        # under the semi-transparent edges (hair, fur) instead of leaving a halo
-        e = max(2, round(0.004 * max(subject.size)))
-        core = alpha.point(lambda v: 255 if v >= 250 else 0).filter(ImageFilter.MinFilter(2 * e + 1))
-        gen_mask = core.point(lambda v: 255 - v)
+        # one pass over the whole image: the model sees the subject (so the scene is laid out around
+        # it: horizon, ground, light) and is asked to remove it; the layer holds the background alone
         on_grey = Image.new("RGB", subject.size, GREY)
         on_grey.paste(subject.convert("RGB"), mask=alpha)
-        qwen = self._inpaint(on_grey, gen_mask, prompts.background_prompt)
-        # the subject's core is not regenerated (it guides the composition): it is then filled with
-        # background so the layer holds the background alone (a clean plate behind the cut-out)
-        # everything the subject covers, faint hair included (the first pass leaves strands there)
-        hole = alpha.point(lambda v: 255 if v > 5 else 0).filter(ImageFilter.MaxFilter(2 * (2 * e) + 1))
-
-        def rebuild(t):
-            # variants are browsed with the subject on top, which hides its own area: the clean plate
-            # (second pass) is only made for the variant kept (VariationSession.finalize)
-            make = qwen(t)
-            make.finish = lambda img, seed, cb: self._clear_subject(img, hole, t, seed, cb)
-            return make
+        everywhere = Image.new("L", subject.size, 255)
+        rebuild = self._inpaint(on_grey, everywhere, prompts.background_prompt, ref_image=on_grey)
         s = VariationSession(self.pc, list(st.layer_ids), (0, 0), f"Arrière-plan : {text.strip()}", None,
                              make=rebuild(text), rebuild=rebuild, behind=st.active_layer)
         return ActionResult(True, "", self._generate(s, n, progress, "Arrière-plan"))

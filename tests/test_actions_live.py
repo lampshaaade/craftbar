@@ -126,35 +126,16 @@ def test_live_generate_background_behind_cutout(env):
     pc, a, idx = env
     assert a.remove_background().ok                       # the cat becomes a cut-out layer
     subject = pc.state().active_layer
-    r = a.generate_background("a sunny beach with the sea behind", n=1)
-    assert r.ok, r.message_fr
+    import time
+    t = time.time()
+    r = a.generate_background("a sunny beach with the sea behind", n=3)
+    print(f"arrière-plan ×3 : {time.time() - t:.0f} s")
+    assert r.ok, r.message_fr and r.session.count == 3
+    pc.export_layer_rgba(idx, r.session.layer_id).save(CHECKS / "background_layer_only.png")
     layers = pc.run("document.inspect", {"document": idx})["layers"]   # top first
     ids = [l["id"] for l in layers]
     assert ids.index(r.session.layer_id) == ids.index(subject) + 1     # right below the subject
     _snap(pc, idx, "background_beach.png")
-
-
-def test_live_kept_background_is_finished_into_a_clean_plate(env):
-    """Variants are made in one pass; leaving them makes the kept one a clean plate, in place."""
-    import numpy as np
-    pc, a, idx = env
-    assert a.remove_background().ok
-    subject = pc.state().active_layer
-    cat = np.asarray(pc.export_layer_rgba(idx, subject))
-    r = a.generate_background("a sunny beach with the sea behind", n=1)
-    assert r.ok and r.session.needs_finish
-    before = np.asarray(pc.export_layer_rgba(idx, r.session.layer_id).convert("RGB")).astype(int)
-    r.session.finalize(keep_selected=subject)
-    s = r.session
-    assert not s.needs_finish
-    ids = [l["id"] for l in pc.run("document.inspect", {"document": idx})["layers"]]
-    assert ids.index(s.layer_id) == ids.index(subject) + 1             # still right below the subject
-    assert pc.state().active_layer == subject                          # the user's selection is kept
-    after = np.asarray(pc.export_layer_rgba(idx, s.layer_id).convert("RGB")).astype(int)
-    core = cat[..., 3] >= 250
-    # where the cat was, the plate no longer shows it
-    assert np.abs(after[core] - cat[..., :3][core]).mean() > 3 * max(1.0, np.abs(before[core] - cat[..., :3][core]).mean() / 10)
-    pc.export_layer_rgba(idx, s.layer_id).save(CHECKS / "background_plate.png")
 
 
 def _cutout_on_generated_background(pc, a):
