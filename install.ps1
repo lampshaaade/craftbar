@@ -84,6 +84,13 @@ function Step($text) { Write-Host "`n==> $text" -ForegroundColor Cyan }
 function Info($text) { Write-Host "    $text" }
 function Warn($text) { Write-Host "    ! $text" -ForegroundColor Yellow }
 
+function Get-Sha256($File) {
+    <# .NET directly: Get-FileHash is missing from some PowerShell 5.1 sessions. #>
+    $stream = [IO.File]::OpenRead($File)
+    try { $bytes = [Security.Cryptography.SHA256]::Create().ComputeHash($stream) } finally { $stream.Dispose() }
+    return (($bytes | ForEach-Object { $_.ToString('x2') }) -join '')
+}
+
 function Get-Download($Url, $Dest, [long]$Size = 0, [string]$Sha = '') {
     <# Resumable download (curl.exe ships with Windows 10+), then size and SHA-256 check. #>
     New-Item -ItemType Directory -Force -Path (Split-Path -Parent $Dest) | Out-Null
@@ -98,7 +105,7 @@ function Get-Download($Url, $Dest, [long]$Size = 0, [string]$Sha = '') {
     if ($Size -and (Get-Item $part).Length -ne $Size) { throw "Wrong size for $Dest; run the installer again to resume." }
     if ($Sha) {
         Info 'checking SHA-256...'
-        $h = (Get-FileHash -Algorithm SHA256 $part).Hash.ToLower()
+        $h = Get-Sha256 $part
         if ($h -ne $Sha) { Remove-Item $part; throw "Checksum mismatch for $Dest (file removed, run again)." }
     }
     Move-Item -Force $part $Dest
