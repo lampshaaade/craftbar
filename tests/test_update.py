@@ -54,7 +54,7 @@ def test_updater_path(tmp_path):
 
 
 def test_start_update_downloads_the_latest_installer_and_runs_it_with_update(tmp_path, monkeypatch):
-    data = b"MZ" + b"x" * 20000
+    data = b"MZ" + b"x" * 1_100_000
     base, stop = serve({"CraftBar-Setup.exe": data})
     monkeypatch.setenv("CRAFTBAR_RELEASE_BASE", base)
     launched, seen = [], []
@@ -83,3 +83,64 @@ def test_start_update_download_failure_keeps_going_with_a_french_message(tmp_pat
     assert "téléchar" in str(e.value).lower()
     assert launched == []
     assert not list((tmp_path / "downloads").glob("*.exe*"))
+
+
+def _fail_case(tmp_path, monkeypatch, files, **kw):
+    base, stop = serve(files, **kw)
+    monkeypatch.setenv("CRAFTBAR_RELEASE_BASE", base)
+    launched = []
+    try:
+        with pytest.raises(update.UpdateError):
+            start_update(_paths(tmp_path), launch=launched.append)
+    finally:
+        stop()
+    assert launched == []
+    assert not list((tmp_path / "downloads").glob("*.exe*"))
+
+
+def test_html_page_is_rejected(tmp_path, monkeypatch):
+    _fail_case(tmp_path, monkeypatch, {"CraftBar-Setup.exe": b"<html>" + b"x" * 1_100_000})
+
+
+def test_small_file_is_rejected(tmp_path, monkeypatch):
+    _fail_case(tmp_path, monkeypatch, {"CraftBar-Setup.exe": b"MZ" + b"x" * 500})
+
+
+def test_chunked_html_body_without_length_is_rejected(tmp_path, monkeypatch):
+    import threading
+    from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+
+    class H(BaseHTTPRequestHandler):
+        def log_message(self, *a):
+            pass
+
+        def do_GET(self):
+            self.send_response(200)
+            self.send_header("Transfer-Encoding", "chunked")
+            self.end_headers()
+            body = b"<html>captive portal</html>"
+            self.wfile.write(b"%x" % len(body) + b"\r\n" + body + b"\r\n0\r\n\r\n")
+    srv = ThreadingHTTPServer(("127.0.0.1", 0), H)
+    threading.Thread(target=srv.serve_forever, daemon=True).start()
+    monkeypatch.setenv("CRAFTBAR_RELEASE_BASE", f"http://127.0.0.1:{srv.server_address[1]}")
+    try:
+        with pytest.raises(update.UpdateError):
+            start_update(_paths(tmp_path), launch=lambda c: None)
+    finally:
+        srv.shutdown()
+        srv.server_close()
+    assert not list((tmp_path / "downloads").glob("*.exe*"))
+
+
+def test_launch_failure_is_an_update_error(tmp_path, monkeypatch):
+    base, stop = serve({"CraftBar-Setup.exe": b"MZ" + b"x" * 1_100_000})
+    monkeypatch.setenv("CRAFTBAR_RELEASE_BASE", base)
+
+    def blocked(cmd):
+        raise PermissionError("bloqué")
+    try:
+        with pytest.raises(update.UpdateError) as e:
+            start_update(_paths(tmp_path), launch=blocked)
+    finally:
+        stop()
+    assert "lancer" in str(e.value)

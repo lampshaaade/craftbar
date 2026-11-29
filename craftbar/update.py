@@ -17,7 +17,12 @@ API_LATEST = "https://api.github.com/repos/lampshaaade/craftbar/releases/latest"
 # stable download URL base of the release assets; CRAFTBAR_RELEASE_BASE overrides it (tests, same as bootstrap.ps1)
 DEFAULT_RELEASE_BASE = "https://github.com/lampshaaade/craftbar/releases/latest/download"
 INSTALLER_NAME = "CraftBar-Setup.exe"
+MIN_INSTALLER_SIZE = 1_000_000   # the real installer is ~18 MB: anything smaller is an error page
 USER_AGENT = f"CraftBar/{__version__}"
+
+
+class _RenameError(OSError):
+    pass
 
 
 class UpdateError(Exception):
@@ -83,9 +88,17 @@ def _download(url: str, dest: Path, progress=None):
                     progress(min(done / total, 1.0), "Téléchargement de la mise à jour…")
             if total and done != total:
                 raise OSError("fichier incomplet")
+        if done < MIN_INSTALLER_SIZE:
+            raise OSError("fichier trop petit")
+        with open(part, "rb") as f:
+            if f.read(2) != b"MZ":
+                raise OSError("ce n'est pas un programme Windows")
         if progress:
             progress(1.0, "Téléchargement de la mise à jour…")
-        os.replace(part, dest)
+        try:
+            os.replace(part, dest)
+        except OSError as e:
+            raise _RenameError(str(e)) from e
     except Exception:
         try:
             part.unlink()
@@ -100,8 +113,14 @@ def start_update(paths, progress=None, launch=subprocess.Popen) -> bool:
     dest = Path(paths.root) / "downloads" / INSTALLER_NAME
     try:
         _download(_installer_url(), dest, progress)
+    except _RenameError as e:
+        raise UpdateError(f"Impossible d'enregistrer l'installateur de mise à jour : {e}") from e
     except Exception as e:
         log.warning("update download failed: %s", e)
-        raise UpdateError("Téléchargement de la mise à jour impossible : vérifiez la connexion Internet.") from e
-    launch([str(dest), "/UPDATE"])
+        raise UpdateError("Téléchargement de la mise à jour impossible ou invalide : vérifiez la connexion Internet.") from e
+    try:
+        launch([str(dest), "/UPDATE"])
+    except OSError as e:
+        log.warning("update launch failed: %s", e)
+        raise UpdateError(f"Impossible de lancer l'installateur de mise à jour : {e}") from e
     return True
