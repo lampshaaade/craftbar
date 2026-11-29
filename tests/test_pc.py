@@ -180,3 +180,13 @@ def test_layer_below_skips_hidden_layers(server, monkeypatch):
     layers = [{"id": 9, "visible": True}, {"id": 7, "visible": False}, {"id": 3, "visible": True}]
     monkeypatch.setattr(pc, "run", lambda c, p=None: {"layers": layers})
     assert pc.layer_below(0, 9) == 3          # the hidden original under a cut-out is not "the background"
+
+
+def test_the_bar_having_focus_counts_as_photocraft_in_front():
+    """Clicking 'Générer' gives the bar the focus: PhotoCraft is still the app in use, the bar must
+    stay visible (it used to hide right after 'Démarrage de l'IA')."""
+    from assistant.pc import in_front
+    assert in_front(fg_pid=10, photocraft_pid=10, bar_pid=99)
+    assert in_front(fg_pid=99, photocraft_pid=10, bar_pid=99)
+    assert not in_front(fg_pid=55, photocraft_pid=10, bar_pid=99)
+    assert not in_front(fg_pid=99, photocraft_pid=None, bar_pid=99)   # no PhotoCraft: nothing to show over

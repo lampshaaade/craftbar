@@ -247,6 +247,12 @@ class FakeUser32:
     def SetWindowPos(self, *a):
         pass
 
+    def SetWindowLongPtrW(self, *a):
+        return 0
+
+    def GetWindowRect(self, h, rect):
+        pass
+
 
 def test_a_window_shown_behind_the_apps_back_is_hidden_again(monkeypatch):
     """Resizing the hidden bar can show it again without the app knowing: the bar then stayed frozen
@@ -288,3 +294,20 @@ def test_variant_count_is_remembered_between_launches(tmp_path, monkeypatch):
     Api(app).set_variations(1)
     assert App().variants == 1                   # next launch: the user's choice
 
+
+
+def test_the_bar_belongs_to_photocraft_window(monkeypatch):
+    """Owned by PhotoCraft's window, the bar follows it (above it, minimised with it, under other apps)
+    instead of floating over all of Windows."""
+    import assistant.app as appmod
+    fake = FakeUser32(visible=False)
+    owners = []
+    fake.SetWindowLongPtrW = lambda h, idx, val: owners.append((h, idx, val)) or 0
+    monkeypatch.setattr(appmod, "user32", fake)
+    monkeypatch.setattr(appmod, "photocraft_hwnd", lambda: 777)
+    app = App()
+    app.hwnd = 1
+    app.poll_pc = _poll(lambda: _st([1]))
+    app.tick()
+    app.tick()
+    assert owners == [(1, -8, 777)]                  # GWLP_HWNDPARENT = owner, set once

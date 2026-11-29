@@ -16,7 +16,7 @@ import webview
 from .actions import Actions, ActionResult
 from .comfy import ComfyClient, ComfyError, ComfyUnavailable
 from .controller import BAR_SIZE, layout
-from .pc import PhotoCraft, PhotoCraftUnavailable, _foreground_pid, _photocraft_window
+from .pc import PhotoCraft, PhotoCraftUnavailable, _foreground_pid, _photocraft_window, photocraft_hwnd
 
 log = logging.getLogger("barre")
 UI = Path(__file__).parent / "ui" / "index.html"
@@ -26,11 +26,15 @@ user32 = ctypes.WinDLL("user32", use_last_error=True)
 user32.SetWindowPos.argtypes = [W.HWND, W.HWND, ctypes.c_int, ctypes.c_int, ctypes.c_int, ctypes.c_int, ctypes.c_uint]
 user32.ShowWindow.argtypes = [W.HWND, ctypes.c_int]
 user32.IsWindowVisible.argtypes = [W.HWND]
+user32.SetWindowLongPtrW.argtypes = [W.HWND, ctypes.c_int, ctypes.c_ssize_t]
+user32.SetWindowLongPtrW.restype = ctypes.c_ssize_t
 user32.GetWindowRect.argtypes = [W.HWND, ctypes.POINTER(W.RECT)]
 user32.FindWindowW.argtypes = [W.LPCWSTR, W.LPCWSTR]
 user32.FindWindowW.restype = W.HWND
 SW_HIDE, SW_SHOWNOACTIVATE = 0, 4
 HWND_TOPMOST = W.HWND(-1)
+HWND_NOTOPMOST = W.HWND(-2)
+GWLP_HWNDPARENT = -8
 SWP_NOSIZE, SWP_NOACTIVATE, SWP_NOZORDER = 0x0001, 0x0010, 0x0004
 
 
@@ -87,6 +91,16 @@ class App:
                 ctypes.windll.dwmapi.DwmSetWindowAttribute(self.hwnd, 33, ctypes.byref(pref), 4)
         return self.hwnd
 
+    def _attach(self):
+        """Make the bar a window owned by PhotoCraft's: it then sits above PhotoCraft, is minimised with
+        it and goes behind other apps with it, like one of its panels (instead of floating over all of
+        Windows). Re-done when PhotoCraft restarts (new window)."""
+        h, owner = self._hwnd(), photocraft_hwnd()
+        if h and owner and owner != getattr(self, "owner", None):
+            user32.SetWindowLongPtrW(h, GWLP_HWNDPARENT, owner)
+            user32.SetWindowPos(h, HWND_NOTOPMOST, 0, 0, 0, 0, SWP_NOSIZE | SWP_NOACTIVATE | 0x0002)
+            self.owner = owner
+
     def _show(self, on: bool):
         h = self._hwnd()
         if not h:
@@ -96,7 +110,6 @@ class App:
         if on != bool(user32.IsWindowVisible(h)):
             user32.ShowWindow(h, SW_SHOWNOACTIVATE if on else SW_HIDE)
             if on:
-                user32.SetWindowPos(h, HWND_TOPMOST, 0, 0, 0, 0, SWP_NOSIZE | SWP_NOACTIVATE | 0x0002)
                 self.pushed = None   # what it shows may be stale: push the real state now
         self.shown = on
 
@@ -105,7 +118,7 @@ class App:
         log.debug("move hwnd=%s pos=%s last=%s winpos=%s", h, pos, self.last_pos, self._window_pos() if h else None)
         # re-apply until the window really sits there (a move while hidden can be dropped)
         if h and pos and (pos != self.last_pos or self._window_pos() != tuple(pos)):
-            user32.SetWindowPos(h, HWND_TOPMOST, int(pos[0]), int(pos[1]), 0, 0, SWP_NOSIZE | SWP_NOACTIVATE)
+            user32.SetWindowPos(h, None, int(pos[0]), int(pos[1]), 0, 0, SWP_NOSIZE | SWP_NOACTIVATE | SWP_NOZORDER)
             self.last_pos = pos
 
     def _window_pos(self):
@@ -143,6 +156,7 @@ class App:
     def tick(self):
         was_busy = self.busy or time.time() < self.busy_until
         st = self.poll_pc.state()
+        self._attach()
         if st and os.environ.get("BARRE_ALWAYS_SHOW"):  # checks/screenshots from a background shell
             st.foreground = True
         self.state = st
@@ -432,7 +446,7 @@ def main():
     api = Api(app)
     app.window = webview.create_window(
         "Barre IA", str(UI), js_api=api, width=BAR_SIZE[0], height=BAR_SIZE[1],
-        frameless=True, on_top=True, transparent=False, resizable=False, hidden=True, min_size=(100, 40),
+        frameless=True, on_top=False, transparent=False, resizable=False, hidden=True, min_size=(100, 40),
         background_color="#2b2b2b", easy_drag=False, focus=True,
     )
     threading.Thread(target=lambda: app.comfy.ensure_running(timeout=180), daemon=True).start()

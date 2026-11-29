@@ -114,7 +114,8 @@ class PhotoCraft:
             index=idx, width=doc["width"], height=doc["height"],
             has_selection=bool(doc.get("hasSelection")), selection_bounds=_xywh_to_rect(doc.get("selectionBounds")),
             active_layer=doc.get("activeLayer"), layer_ids=[l["id"] for l in doc.get("layers", [])],
-            canvas_area=area, image_rect=image, foreground=_foreground_pid() == pid if pid else False,
+            canvas_area=area, image_rect=image,
+            foreground=in_front(_foreground_pid(), pid, os.getpid()),
             tool=ui.get("tool"), crop_rect=opts.get("crop_rect"), crop_angle=opts.get("crop_angle") or 0.0,
             task_bar_rect=client_rect_to_screen(tb.get("rect"), client, ppp) if client else None,
         )
@@ -363,6 +364,11 @@ def _foreground_pid() -> int | None:
     return pid.value
 
 
+def in_front(fg_pid, photocraft_pid, bar_pid) -> bool:
+    """PhotoCraft is the app in use: its window, or the bar (which belongs with it), has the focus."""
+    return bool(photocraft_pid) and fg_pid in (photocraft_pid, bar_pid)
+
+
 def is_photocraft_exe(path) -> bool:
     return bool(path) and os.path.basename(str(path)).lower() == "photocraft.exe"
 
@@ -380,10 +386,10 @@ def _process_path(pid: int) -> str | None:
         k32.CloseHandle(h)
 
 
-def _photocraft_window():
-    """(pid, client rect on screen) of PhotoCraft's main window, or (None, None)."""
+def photocraft_hwnd():
+    """PhotoCraft's main window handle, or None."""
     if not _user32:
-        return None, None
+        return None
     found = []
 
     @ctypes.WINFUNCTYPE(wt.BOOL, wt.HWND, wt.LPARAM)
@@ -402,9 +408,14 @@ def _photocraft_window():
         return True
 
     _user32.EnumWindows(cb, 0)
-    if not found:
+    return found[0] if found else None
+
+
+def _photocraft_window():
+    """(pid, client rect on screen) of PhotoCraft's main window, or (None, None)."""
+    hwnd = photocraft_hwnd()
+    if not hwnd:
         return None, None
-    hwnd = found[0]
     pid = wt.DWORD()
     _user32.GetWindowThreadProcessId(hwnd, ctypes.byref(pid))
     r = wt.RECT()
