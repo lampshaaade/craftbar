@@ -63,6 +63,7 @@ class VariationSession:
         if self.behind is not None:  # copies land above the selected layer: one step down puts it behind
             self.pc.run("layer.arrange.sendBackward", {"layer": self.layer_id})
         self.index = 0
+        self.pc.run("layer.select", {"layer": self.layer_id})  # selected: the bar shows its variants
 
     def show(self, i: int):
         i %= self.count
@@ -74,6 +75,7 @@ class VariationSession:
         if old is not None:
             self.pc.delete_layer(doc, old)
         self.index = i
+        self.pc.run("layer.select", {"layer": self.layer_id})
 
 
 def edge_extend(image: Image.Image, plan: ExpandPlan, blur: int = 24) -> Image.Image:

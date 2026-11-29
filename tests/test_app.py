@@ -1,4 +1,4 @@
-from assistant.app import App
+from assistant.app import Api, App
 from assistant.pc import DocState
 
 
@@ -65,7 +65,7 @@ def test_result_mode_back_on_the_session_document_even_if_its_index_changed():
     app.session = s
     pushed = []
     app.js = pushed.append
-    app.poll_pc = _poll(lambda: _st([1, 2]))
+    app.poll_pc = _poll(lambda: _st_active([1, 2], active=2))   # the generated layer 2 is selected
     app.tick()
     assert pushed and pushed[-1]["mode"] == "result"
 
@@ -130,7 +130,7 @@ def test_bar_state_is_resent_periodically_so_a_stale_display_recovers(monkeypatc
     app.js = sent.append
     s = Session()
     app.session = s
-    app.poll_pc = _poll(lambda: _st([1, 2]))
+    app.poll_pc = _poll(lambda: _st_active([1, 2], active=2))   # the generated layer 2 is selected
     now = [1000.0]
     monkeypatch.setattr(appmod.time, "time", lambda: now[0])
     app.tick()
@@ -147,7 +147,7 @@ def test_any_message_sent_marks_the_display_as_changed():
     sent = []
     app.js = sent.append
     app.session = Session()
-    app.poll_pc = _poll(lambda: _st([1, 2]))
+    app.poll_pc = _poll(lambda: _st_active([1, 2], active=2))   # the generated layer 2 is selected
     app.tick()
     app.busy = True
     app._progress(1.0, "Arrière-plan 3/3")
@@ -155,3 +155,78 @@ def test_any_message_sent_marks_the_display_as_changed():
     app.busy_until = 0
     app.tick()
     assert sent[-1].get("mode") == "result"
+
+
+# ---- coming back to the variants of an earlier generated layer ----------------------------
+def _st_active(layers, active):
+    st = _st(layers)
+    st.active_layer = active
+    return st
+
+
+class S2(Session):
+    def __init__(self, layer_id, anchors=(1,)):
+        self.layer_id, self.anchors, self.index, self.count, self.doc = layer_id, list(anchors), 0, 3, 0
+
+
+def test_selecting_a_generated_layer_brings_its_variants_back():
+    app = App()
+    sent = []
+    app.js = sent.append
+    old = S2(5)
+    app.sessions = [old]
+    app.session = None
+    app.poll_pc = _poll(lambda: _st_active([1, 5], active=5))
+    app.tick()
+    assert app.session is old
+    assert sent[-1] == {"mode": "result", "index": 0, "count": 3}
+
+
+def test_closing_hides_the_variants_until_the_layer_is_selected_again():
+    app = App()
+    sent = []
+    app.js = sent.append
+    s = S2(5)
+    app.sessions = [s]
+    app.session = s
+    active = [5]
+    app.poll_pc = _poll(lambda: _st_active([1, 5], active=active[0]))
+    app.tick()
+    Api(app).close_result()
+    app.tick()
+    assert app.session is None                        # ✕ closes it, even though the layer is still selected
+    active[0] = 1
+    app.tick()
+    active[0] = 5
+    app.tick()
+    assert app.session is s                            # selecting it again reopens it
+    assert s in app.sessions
+
+
+def test_a_new_result_does_not_forget_the_earlier_ones():
+    from assistant.actions import ActionResult
+    app = App()
+    a, b = S2(5), S2(9)
+    for s in (a, b):
+        app.run_action(lambda progress=None, s=s: ActionResult(True, "", s), needs_comfy=False)
+        while app.busy:
+            import time
+            time.sleep(0.01)
+    assert app.session is b and a in app.sessions and b in app.sessions
+    app.js = lambda p: None
+    app.poll_pc = _poll(lambda: _st_active([1, 5, 9], active=5))
+    app.tick()
+    assert app.session is a
+
+
+def test_variants_only_show_while_their_layer_is_selected():
+    app = App()
+    sent = []
+    app.js = sent.append
+    s = S2(5)
+    app.sessions = [s]
+    app.session = s
+    app.poll_pc = _poll(lambda: _st_active([1, 5], active=1))      # the subject is selected, not layer 5
+    app.tick()
+    assert sent[-1]["mode"] != "result"
+    assert s in app.sessions                                        # kept for later

@@ -65,6 +65,8 @@ class App:
         self.pushed = None
         self.message_until = 0.0
         self.pushed_at = 0.0
+        self.sessions = []        # every generated layer's variants, to come back to them later
+        self.dismissed = None     # layer whose variants the user closed (✕) while it stays selected
         self._js_lock = threading.Lock()  # one message at a time, delivered in the order sent
 
     # ---- window helpers ------------------------------------------------------
@@ -117,8 +119,9 @@ class App:
             return 0.25
         except PhotoCraftUnavailable as e:
             self.state = None
-            # layer ids are only unique within one PhotoCraft run: a restart makes the session meaningless
+            # layer ids are only unique within one PhotoCraft run: a restart makes the sessions meaningless
             self.session = None
+            self.sessions = []
             if photocraft_in_front():  # started without the control channel (Start menu…): say so
                 self._show(True)
                 if self.pushed != {"mode": "message", "message": str(e)}:
@@ -145,15 +148,26 @@ class App:
         if sel != self.last_sel:
             self.hidden_by_user = False
             self.last_sel = sel
+        # Selecting a layer the bar generated brings its variants back (as Photoshop's generative layers).
+        if st and not self.busy:
+            if self.dismissed is not None and st.active_layer != self.dismissed:
+                self.dismissed = None
+            mine = next((x for x in list(self.sessions) if x.layer_id == st.active_layer), None)
+            if mine is not None and mine is not self.session and st.active_layer != self.dismissed:
+                self.session = mine
         session = self.session  # one consistent view: other threads may replace it meanwhile
         # layer ids are unique within a PhotoCraft run, so they identify the session's document
         # whatever its tab index (tabs get reordered or closed)
-        result = bool(session and st and session.layer_id in st.layer_ids)
+        present = bool(session and st and session.layer_id in st.layer_ids)
+        # the variants show while their layer is selected (Photoshop's generative layers behave so)
+        result = present and st.active_layer == session.layer_id
         on_session_doc = bool(session and st and (set(session.anchors) | {session.layer_id}) & set(st.layer_ids))
         # only a state read while nothing ran can prove the generated layer is gone (it is swapped
         # during a variation change, and a read taken mid-swap would wrongly drop the session);
         # and only on the session's own document (another document never holds that layer)
-        if session and st and on_session_doc and not result and not was_busy and not self.busy:
+        if session and st and on_session_doc and not present and not was_busy and not self.busy:
+            if session in self.sessions:  # its layer was deleted: nothing to come back to
+                self.sessions.remove(session)
             self.session = session = None
         lay = layout(st, self.focused, busy=self.busy, result=result, pinned_at=self.pinned_at)
         if not lay.visible or self.hidden_by_user:
@@ -200,6 +214,8 @@ class App:
                 r: ActionResult = fn(*args, progress=self._progress, **kw)
                 if r.session:
                     self.session = r.session
+                    if r.session not in self.sessions:
+                        self.sessions.append(r.session)
                 if not r.ok:
                     self._message(r.message_fr, error=True)
                 elif r.message_fr:
@@ -315,8 +331,12 @@ class Api:
         a.run_action(show, needs_comfy=False)  # variants are already in memory
 
     def close_result(self):
-        self._app.session = None
-        self._app.pushed = None
+        """Hide the variants; they come back when their layer is selected again."""
+        a = self._app
+        if a.session is not None:
+            a.dismissed = a.session.layer_id
+        a.session = None
+        a.pushed = None
 
     def cancel(self):
         self._app.comfy.interrupt()

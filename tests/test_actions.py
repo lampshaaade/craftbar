@@ -601,3 +601,11 @@ def test_harmonise_as_adjustment_layers_targets_the_right_layer_and_regions(monk
 
     r = Actions(HarmoPC(), FakeComfy()).harmonize("background", output="layers", **OPTS)
     assert seen["target_layer"] == 3 and seen["tm"][5, 5] and seen["rm"][50, 100]
+
+
+def test_generated_layer_is_selected_so_its_variants_show():
+    pc = FakePC(_state())
+    r = Actions(pc, FakeComfy()).generate_image("x", n=2)
+    assert ("run", "layer.select", {"layer": r.session.layer_id}) in pc.calls
+    r.session.show(1)
+    assert pc.calls[-1] == ("run", "layer.select", {"layer": r.session.layer_id})
