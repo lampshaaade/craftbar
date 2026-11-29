@@ -3,8 +3,8 @@ import json
 import pytest
 from PIL import Image
 
-from assistant import prompts, workflows
-from assistant.config import PATHS
+from craftbar import prompts, workflows
+from craftbar.config import PATHS
 
 FILL_TXT = ("In the masked area, add: un voilier. Match the lighting, perspective, colours and grain "
             "of the surrounding image.")
@@ -72,7 +72,7 @@ def test_build_missing_value_raises():
 def test_live_each_workflow_runs(name):
     import numpy as np
     from pathlib import Path
-    from assistant.comfy import ComfyClient
+    from craftbar.comfy import ComfyClient
     c = ComfyClient()
     cat = Image.open(Path(__file__).parent / "fixtures" / "cat.png").convert("RGB")
     v = dict(VALUES[name])

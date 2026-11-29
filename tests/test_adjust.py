@@ -3,7 +3,7 @@ adjustment formulas are deliberately unknown to the code (odd gains), as PhotoCr
 import numpy as np
 from PIL import Image
 
-from assistant.adjust import (CB_NAME, CURVES_NAME, SAT_NAME, chroma, harmonize_with_layers, lum, zone_casts)
+from craftbar.adjust import (CB_NAME, CURVES_NAME, SAT_NAME, chroma, harmonize_with_layers, lum, zone_casts)
 
 
 def _noise(rgb, h=60, w=60, sd=18, seed=0):

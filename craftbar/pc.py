@@ -49,7 +49,7 @@ class PhotoCraft:
             self.sock = socket.create_connection(("127.0.0.1", self.port), timeout=90)
         except OSError as e:
             self.sock = None
-            raise PhotoCraftUnavailable("PhotoCraft n'est pas joignable (lancez « PhotoCraft IA.bat »)") from e
+            raise PhotoCraftUnavailable("PhotoCraft n'est pas joignable (lancez « PhotoCraft CraftBar.bat »)") from e
         self.f = self.sock.makefile("rw", encoding="utf-8", newline="\n")
         self._send("auth", {"token": token})
 
@@ -330,7 +330,7 @@ def client_rect_to_screen(rect, client, ppp: float = 1.0):
 
 
 def _xywh_to_rect(b):
-    """PhotoCraft's selectionBounds are [x, y, w, h]; the assistant uses (x0, y0, x1, y1)."""
+    """PhotoCraft's selectionBounds are [x, y, w, h]; the bar uses (x0, y0, x1, y1)."""
     if not b:
         return None
     x, y, w, h = b

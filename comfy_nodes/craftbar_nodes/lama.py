@@ -4,7 +4,6 @@ from __future__ import annotations
 
 import os
 
-import numpy as np
 import torch
 import torch.nn.functional as F
 
@@ -23,7 +22,7 @@ def _lama_path():
     raise FileNotFoundError("LaMa model not found (expected models/inpaint/big-lama.pt)")
 
 
-class BarreIA_LamaInpaint:
+class CraftBar_LamaInpaint:
     CATEGORY = "image/inpaint"
     RETURN_TYPES = ("IMAGE",)
     FUNCTION = "run"

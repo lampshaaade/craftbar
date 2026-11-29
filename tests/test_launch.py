@@ -1,7 +1,7 @@
 from pathlib import Path
 
-from assistant.config import Paths
-from assistant.launch import photocraft_command
+from craftbar.config import Paths
+from craftbar.launch import photocraft_command
 
 
 def _paths(root):

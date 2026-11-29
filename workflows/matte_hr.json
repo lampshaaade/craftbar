@@ -12,7 +12,7 @@
   }
  },
  "3": {
-  "class_type": "BarreIA_RemoveBackgroundHR",
+  "class_type": "CraftBar_RemoveBackgroundHR",
   "inputs": {
    "bg_removal_model": [
     "2",

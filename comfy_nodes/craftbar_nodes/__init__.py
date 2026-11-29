@@ -1,8 +1,8 @@
-"""Barre IA matting nodes for ComfyUI.
+"""CraftBar nodes for ComfyUI (matting, ViTMatte, LaMa).
 
-- BarreIA_RemoveBackgroundHR: ComfyUI's own BiRefNet runner, at a chosen resolution (BiRefNet_HR-matting
+- CraftBar_RemoveBackgroundHR: ComfyUI's own BiRefNet runner, at a chosen resolution (BiRefNet_HR-matting
   is trained at 2048 px; the built-in node always runs 1024) and normalisation.
-- BarreIA_ViTMatteRefine: recomputes alpha in the edge band only (trimap from the mask) with ViTMatte,
+- CraftBar_ViTMatteRefine: recomputes alpha in the edge band only (trimap from the mask) with ViTMatte,
   tile by tile so a 10 GB card copes with large images.
 """
 from __future__ import annotations
@@ -15,7 +15,7 @@ import torch
 
 sys.path.insert(0, os.path.dirname(__file__))
 from plan import make_trimap, merge_tiles, tile_plan  # noqa: E402
-from lama import BarreIA_LamaInpaint  # noqa: E402
+from lama import CraftBar_LamaInpaint  # noqa: E402
 
 import comfy.model_management as mm  # noqa: E402
 import folder_paths  # noqa: E402
@@ -23,7 +23,7 @@ import folder_paths  # noqa: E402
 IMAGENET = ([0.485, 0.456, 0.406], [0.229, 0.224, 0.225])
 
 
-class BarreIA_RemoveBackgroundHR:
+class CraftBar_RemoveBackgroundHR:
     CATEGORY = "image/background removal"
     RETURN_TYPES = ("MASK",)
     FUNCTION = "run"
@@ -71,7 +71,7 @@ def _load_vitmatte(device):
     return _VITMATTE["proc"], model
 
 
-class BarreIA_ViTMatteRefine:
+class CraftBar_ViTMatteRefine:
     CATEGORY = "image/background removal"
     RETURN_TYPES = ("MASK",)
     FUNCTION = "run"
@@ -113,12 +113,12 @@ class BarreIA_ViTMatteRefine:
 
 
 NODE_CLASS_MAPPINGS = {
-    "BarreIA_RemoveBackgroundHR": BarreIA_RemoveBackgroundHR,
-    "BarreIA_ViTMatteRefine": BarreIA_ViTMatteRefine,
-    "BarreIA_LamaInpaint": BarreIA_LamaInpaint,
+    "CraftBar_RemoveBackgroundHR": CraftBar_RemoveBackgroundHR,
+    "CraftBar_ViTMatteRefine": CraftBar_ViTMatteRefine,
+    "CraftBar_LamaInpaint": CraftBar_LamaInpaint,
 }
 NODE_DISPLAY_NAME_MAPPINGS = {
-    "BarreIA_RemoveBackgroundHR": "Barre IA · Remove Background (HR)",
-    "BarreIA_ViTMatteRefine": "Barre IA · ViTMatte edge refine",
-    "BarreIA_LamaInpaint": "Barre IA · LaMa inpaint (remove)",
+    "CraftBar_RemoveBackgroundHR": "CraftBar · Remove Background (HR)",
+    "CraftBar_ViTMatteRefine": "CraftBar · ViTMatte edge refine",
+    "CraftBar_LamaInpaint": "CraftBar · LaMa inpaint (remove)",
 }

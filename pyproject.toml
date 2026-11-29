@@ -1,5 +1,5 @@
 [project]
-name = "barre-ia"
+name = "craftbar"
 version = "0.1.0"
 description = "A local, Photoshop-style AI contextual bar for PhotoCraft, powered by ComfyUI"
 license = "MIT"

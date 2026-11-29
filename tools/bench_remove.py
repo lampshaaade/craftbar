@@ -8,10 +8,10 @@ sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 import numpy as np
 from PIL import Image, ImageDraw, ImageFilter
 
-from assistant import prompts, workflows
-from assistant.comfy import ComfyClient
-from assistant.config import PATHS
-from assistant.remove import choose_erase, grain_match, prompt_points
+from craftbar import prompts, workflows
+from craftbar.comfy import ComfyClient
+from craftbar.config import PATHS
+from craftbar.remove import choose_erase, grain_match, prompt_points
 
 c = ComfyClient()
 OUT = str(PATHS.outputs / "remove_case" / "bench")
@@ -54,7 +54,7 @@ def composite(clean, obj, at):
     return img, np.asarray(sel) > 127
 
 
-from assistant.actions import Actions
+from craftbar.actions import Actions
 A = Actions(None, c)
 
 

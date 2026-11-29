@@ -1,7 +1,7 @@
 import numpy as np
 import pytest
 
-from assistant.color import lab_to_rgb, rgb_to_lab, transfer
+from craftbar.color import lab_to_rgb, rgb_to_lab, transfer
 
 ALL = dict(density=True, definition=True, wb=True, saturation=True)
 
@@ -89,7 +89,7 @@ def test_empty_reference_raises():
 def test_natural_limits_keep_the_subject_colour():
     """A ginger cat in a blue scene gets a cool cast, it does not turn blue: half the cast gap,
     bounded contrast and saturation changes."""
-    from assistant.color import NATURAL
+    from craftbar.color import NATURAL
     target = _img((210, 130, 60))          # ginger
     ref = _img((60, 90, 170), seed=4)      # blue scene
     out = transfer(target, None, ref, None, strength=1.0, **ALL, **NATURAL)

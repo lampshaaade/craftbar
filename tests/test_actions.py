@@ -2,9 +2,9 @@ import numpy as np
 import pytest
 from PIL import Image, ImageDraw
 
-from assistant.actions import Actions, ROTATED_MSG
-from assistant.geometry import ExpandPlan, context_rect
-from assistant.pc import DocState
+from craftbar.actions import Actions, ROTATED_MSG
+from craftbar.geometry import ExpandPlan, context_rect
+from craftbar.pc import DocState
 
 
 def _state(**kw):
@@ -90,7 +90,7 @@ class FakeComfy:
     def run(self, prompt, on_progress=None):
         self.prompts.append(prompt)
         kinds = {n["class_type"] for n in prompt.values()}
-        if kinds & {"RemoveBackground", "BarreIA_RemoveBackgroundHR", "SAM3_Detect"}:
+        if kinds & {"RemoveBackground", "CraftBar_RemoveBackgroundHR", "SAM3_Detect"}:
             return [Image.new("RGB", (1000, 800), (self.mask_value,) * 3)]
         lat = next((n for n in prompt.values() if n["class_type"] == "EmptyLatentImage"), None)
         size = (lat["inputs"]["width"], lat["inputs"]["height"]) if lat else (512, 512)
@@ -331,7 +331,7 @@ def test_expand_model_mask_reaches_48px_inside_with_soft_edge():
 
 
 # ---- review fixes -------------------------------------------------------------
-from assistant.comfy import ComfyError
+from craftbar.comfy import ComfyError
 
 
 class HistPC(FakePC):
@@ -571,7 +571,7 @@ def test_harmonise_with_ai_runs_a_light_partial_denoise_on_the_subject():
 
 
 def test_harmonise_as_adjustment_layers_targets_the_right_layer_and_regions(monkeypatch):
-    import assistant.adjust as adj
+    import craftbar.adjust as adj
     seen = {}
 
     def fake(pc, doc, target_layer, target_mask, ref_mask, **opts):
@@ -609,7 +609,7 @@ def test_subject_isolation_uses_the_hr_matting_model_by_default():
     comfy = SpeckComfy()
     Actions(pc, comfy).remove_background()
     kinds = _workflow_kinds(comfy)[0]
-    assert "BarreIA_RemoveBackgroundHR" in kinds and "BarreIA_ViTMatteRefine" not in kinds
+    assert "CraftBar_RemoveBackgroundHR" in kinds and "CraftBar_ViTMatteRefine" not in kinds
 
 
 def test_hair_refine_option_adds_vitmatte():
@@ -618,7 +618,7 @@ def test_hair_refine_option_adds_vitmatte():
     a = Actions(pc, comfy)
     a.hair_refine = True
     a.select_subject()
-    assert "BarreIA_ViTMatteRefine" in _workflow_kinds(comfy)[0]
+    assert "CraftBar_ViTMatteRefine" in _workflow_kinds(comfy)[0]
 
 
 # ---- remove object ---------------------------------------------------------------------------
@@ -636,7 +636,7 @@ class RemoveComfy(FakeComfy):
         size = self.uploaded[load["inputs"]["image"]].size
         if "SAM3_Detect" in kinds:
             return [(self.sam.resize(size) if self.sam is not None else Image.new("L", size, 255)).convert("RGB")]
-        if "BarreIA_LamaInpaint" in kinds:   # a flat surface stays the same flat surface
+        if "CraftBar_LamaInpaint" in kinds:   # a flat surface stays the same flat surface
             return [self.uploaded[load["inputs"]["image"]].convert("RGB").copy()]
         return super().run(prompt, on_progress)
 
@@ -699,7 +699,7 @@ def test_remove_object_takes_the_cast_shadow_and_refines_from_lama_for_more_vers
     comfy = RemoveComfy(sam)
     a = Actions(pc, comfy)
     r = a.remove_object(n=1)
-    lama_runs = [p for p in comfy.prompts if "BarreIA_LamaInpaint" in {n["class_type"] for n in p.values()}]
+    lama_runs = [p for p in comfy.prompts if "CraftBar_LamaInpaint" in {n["class_type"] for n in p.values()}]
     assert len(lama_runs) == 2                     # a first fill to see the shadow, then the real one
     a.more(r.session, 1)
     last = comfy.prompts[-1]

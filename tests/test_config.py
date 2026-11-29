@@ -1,10 +1,10 @@
 from pathlib import Path
 
-from assistant.config import load
+from craftbar.config import load
 
 
 def test_defaults_sit_next_to_the_bar_folder(tmp_path):
-    repo = tmp_path / "AI" / "Assistant"
+    repo = tmp_path / "AI" / "CraftBar"
     repo.mkdir(parents=True)
     p = load(env={}, repo=repo)
     root = tmp_path / "AI"
@@ -15,7 +15,7 @@ def test_defaults_sit_next_to_the_bar_folder(tmp_path):
 
 
 def test_root_from_the_environment(tmp_path):
-    p = load(env={"BARRE_ROOT": str(tmp_path / "X")}, repo=tmp_path / "repo")
+    p = load(env={"CRAFTBAR_ROOT": str(tmp_path / "X")}, repo=tmp_path / "repo")
     assert p.comfy == tmp_path / "X" / "ComfyUI"
 
 
@@ -35,5 +35,5 @@ def test_environment_wins_over_the_file(tmp_path):
     repo = tmp_path / "repo"
     repo.mkdir()
     (repo / "config.toml").write_text('root = "C:/elsewhere"\n', encoding="utf-8")
-    p = load(env={"BARRE_ROOT": str(tmp_path)}, repo=repo)
+    p = load(env={"CRAFTBAR_ROOT": str(tmp_path)}, repo=repo)
     assert p.root == Path(tmp_path)

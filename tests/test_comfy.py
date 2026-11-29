@@ -1,7 +1,7 @@
 import pytest
 from PIL import Image
 
-from assistant.comfy import ComfyClient, ComfyError, ComfyUnavailable
+from craftbar.comfy import ComfyClient, ComfyError, ComfyUnavailable
 
 
 def test_comfy_unreachable_raises_clear_error():
@@ -39,7 +39,7 @@ def test_live_upload_and_error():
 
 def test_ensure_running_starts_comfy_only_once(monkeypatch):
     import threading
-    import assistant.comfy as cm
+    import craftbar.comfy as cm
     started = []
     state = {"up": False}
     monkeypatch.setattr(cm.subprocess, "Popen", lambda *a, **k: (started.append(1), threading.Timer(0.5, lambda: state.update(up=True)).start()))
@@ -54,7 +54,7 @@ def test_ensure_running_starts_comfy_only_once(monkeypatch):
 
 
 def test_lost_websocket_is_reported_as_comfy_unavailable(monkeypatch):
-    import assistant.comfy as cm
+    import craftbar.comfy as cm
 
     class WS:
         def recv(self):
@@ -72,7 +72,7 @@ def test_lost_websocket_is_reported_as_comfy_unavailable(monkeypatch):
 
 def _scripted(monkeypatch, msgs, history=None):
     import json as _json
-    import assistant.comfy as cm
+    import craftbar.comfy as cm
 
     class WS:
         def __init__(self):
@@ -112,7 +112,7 @@ def test_run_reports_when_the_work_actually_starts(monkeypatch):
 
 
 def test_make_room_unloads_models_only_when_vram_is_short(monkeypatch):
-    import assistant.comfy as cm
+    import craftbar.comfy as cm
     stats = {"devices": [{"vram_free": 1.5e9, "vram_total": 10e9}]}
     c, calls = _scripted(monkeypatch, [], history=stats)
     posted = []

@@ -3,11 +3,11 @@ from pathlib import Path
 
 import pytest
 
-from assistant.actions import Actions
-from assistant.comfy import ComfyClient
-from assistant.config import PATHS
-from assistant.geometry import expand_preset
-from assistant.pc import BRIDGE_DIR, PhotoCraft
+from craftbar.actions import Actions
+from craftbar.comfy import ComfyClient
+from craftbar.config import PATHS
+from craftbar.geometry import expand_preset
+from craftbar.pc import BRIDGE_DIR, PhotoCraft
 
 pytestmark = pytest.mark.live
 FIX = Path(__file__).parent / "fixtures" / "cat.png"
@@ -173,7 +173,7 @@ def test_live_harmonize_background_to_subject_and_ai(env):
 
 def test_live_harmonize_as_adjustment_layers(env):
     import numpy as np
-    from assistant.adjust import CB_NAME, CURVES_NAME, SAT_NAME, lum
+    from craftbar.adjust import CB_NAME, CURVES_NAME, SAT_NAME, lum
     pc, a, idx = env
     subject = _cutout_on_generated_background(pc, a)
     subj = np.asarray(pc.export_layer_rgba(idx, subject).getchannel("A")) >= 200

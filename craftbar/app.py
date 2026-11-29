@@ -1,4 +1,4 @@
-"""Barre IA: a Photoshop-style contextual bar next to PhotoCraft. Entry point: python -m assistant.app"""
+"""CraftBar: a Photoshop-style contextual bar next to PhotoCraft. Entry point: python -m craftbar.app"""
 from __future__ import annotations
 
 import ctypes
@@ -86,7 +86,7 @@ class App:
             try:
                 self.hwnd = int(self.window.native.Handle.ToInt64())
             except Exception:
-                self.hwnd = user32.FindWindowW(None, "Barre IA")
+                self.hwnd = user32.FindWindowW(None, "CraftBar")
             if self.hwnd:  # Windows 11 rounded corners (DWMWA_WINDOW_CORNER_PREFERENCE = ROUND)
                 pref = ctypes.c_int(2)
                 ctypes.windll.dwmapi.DwmSetWindowAttribute(self.hwnd, 33, ctypes.byref(pref), 4)
@@ -158,7 +158,7 @@ class App:
         was_busy = self.busy or time.time() < self.busy_until
         st = self.poll_pc.state()
         self._attach()
-        if st and os.environ.get("BARRE_ALWAYS_SHOW"):  # checks/screenshots from a background shell
+        if st and os.environ.get("CRAFTBAR_ALWAYS_SHOW"):  # checks/screenshots from a background shell
             st.foreground = True
         self.state = st
         # the user dragged the bar: keep it there (like PhotoCraft's own task bar)
@@ -407,7 +407,7 @@ class Api:
         self._app.hidden_by_user = True
 
 
-SETTINGS = PATHS.bridge / "barre_settings.json"
+SETTINGS = PATHS.bridge / "craftbar_settings.json"
 
 
 def _load_settings() -> dict:
@@ -440,13 +440,13 @@ def ensure_console_streams(log_path):
 
 
 def main():
-    ensure_console_streams(PATHS.logs / "barre.err")
-    if os.environ.get("BARRE_DEBUG"):
-        logging.basicConfig(level=logging.DEBUG, filename=str(PATHS.logs / "barre.log"))
+    ensure_console_streams(PATHS.logs / "craftbar.err")
+    if os.environ.get("CRAFTBAR_DEBUG"):
+        logging.basicConfig(level=logging.DEBUG, filename=str(PATHS.logs / "craftbar.log"))
     app = App()
     api = Api(app)
     app.window = webview.create_window(
-        "Barre IA", str(UI), js_api=api, width=BAR_SIZE[0], height=BAR_SIZE[1],
+        "CraftBar", str(UI), js_api=api, width=BAR_SIZE[0], height=BAR_SIZE[1],
         frameless=True, on_top=False, transparent=False, resizable=False, hidden=True, min_size=(100, 40),
         background_color="#2b2b2b", easy_drag=False, focus=True,
     )

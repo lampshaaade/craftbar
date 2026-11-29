@@ -1,6 +1,6 @@
 """Where everything lives. By default all folders sit next to this repository's folder (the layout the
-installer creates: <root>/Assistant, <root>/ComfyUI, <root>/models, ...). `config.toml` at the repo
-root (written by install.ps1) or the BARRE_ROOT environment variable move them:
+installer creates: <root>/CraftBar, <root>/ComfyUI, <root>/models, ...). `config.toml` at the repo
+root (written by install.ps1) or the CRAFTBAR_ROOT environment variable move them:
 
     root = "D:/AI"
     [paths]            # optional, one folder at a time
@@ -35,7 +35,7 @@ def load(env=os.environ, repo: Path = REPO) -> Paths:
     if f.is_file():
         with open(f, "rb") as fh:
             data = tomllib.load(fh)
-    root = Path(env.get("BARRE_ROOT") or data.get("root") or Path(repo).parent)
+    root = Path(env.get("CRAFTBAR_ROOT") or data.get("root") or Path(repo).parent)
     given = data.get("paths", {})
     return Paths(root=root, **{k: Path(given[k]) if k in given else root / v for k, v in DEFAULTS.items()})
 

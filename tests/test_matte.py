@@ -1,7 +1,7 @@
 import numpy as np
 from PIL import Image, ImageDraw
 
-from assistant.matte import clean_islands, decontaminate, refine_alpha
+from craftbar.matte import clean_islands, decontaminate, refine_alpha
 
 
 def _disc(size=200, r=60, c=(100, 100)):
@@ -130,7 +130,7 @@ def _synthetic_hair(seed=0, size=400):
 
 
 def test_colour_alpha_removes_haze_and_recovers_strands_on_a_plain_background():
-    from assistant.matte import colour_alpha
+    from craftbar.matte import colour_alpha
     img, truth, model = _synthetic_hair()
     fixed = colour_alpha(img, model).astype(np.float64) / 255
     band = (truth > 0.02) & (truth < 0.98) | ((model > 5) & (truth < 0.02))
@@ -142,7 +142,7 @@ def test_colour_alpha_removes_haze_and_recovers_strands_on_a_plain_background():
 
 
 def test_colour_alpha_leaves_busy_backgrounds_to_the_model():
-    from assistant.matte import colour_alpha
+    from craftbar.matte import colour_alpha
     img, truth, model = _synthetic_hair(seed=1)
     rng = np.random.default_rng(5)
     busy = img.astype(np.int16) + rng.integers(-60, 60, img.shape[:2] + (1,)) * (truth[..., None] < 0.02)
@@ -189,7 +189,7 @@ def _bracelet_scene():
 
 
 def test_background_seen_through_jewellery_is_opened():
-    from assistant.matte import open_background_gaps
+    from craftbar.matte import open_background_gaps
     img, alpha, gaps = _bracelet_scene()
     out = open_background_gaps(img, alpha)
     assert all(out[cy, cx] < 40 for cy, cx in gaps)
@@ -200,7 +200,7 @@ def test_background_seen_through_jewellery_is_opened():
 
 def test_local_mean_has_no_seams_where_it_widens():
     """Far from any weighted pixel the mean widens its window; the switch must not draw a visible edge."""
-    from assistant.matte import _local_mean
+    from craftbar.matte import _local_mean
     h, w = 60, 400
     I = np.tile(np.linspace(100, 250, w), (h, 1))[..., None]
     weight = np.zeros((h, w))
@@ -217,7 +217,7 @@ def test_opened_gaps_have_true_soft_edges_without_a_light_rim():
     """Edge pixels of a gap mix gold and background: their alpha must follow that mix, else a light
     rim of background stays around every hole."""
     from PIL import ImageFilter
-    from assistant.matte import open_background_gaps
+    from craftbar.matte import open_background_gaps
     h, w = 300, 300
     y, x = np.mgrid[0:h, 0:w]
     bgc, gold = np.array([236.0, 236, 237]), np.array([150.0, 115, 55])
@@ -238,7 +238,7 @@ def test_opened_gaps_have_true_soft_edges_without_a_light_rim():
 def test_a_shaded_pearl_highlight_is_not_a_hole():
     """In shadow the pearl's body is darker (far from the background colour), but it stays a pale,
     neutral body: its highlight is not background seen through the bracelet."""
-    from assistant.matte import open_background_gaps
+    from craftbar.matte import open_background_gaps
     img, alpha, gaps = _bracelet_scene()
     y, x = np.mgrid[0:400, 0:400]
     pearl = np.hypot(y - 340, x - 300) < 14

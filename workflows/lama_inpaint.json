@@ -13,7 +13,7 @@
   }
  },
  "3": {
-  "class_type": "BarreIA_LamaInpaint",
+  "class_type": "CraftBar_LamaInpaint",
   "inputs": {
    "image": [
     "1",

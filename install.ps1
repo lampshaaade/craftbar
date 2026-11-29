@@ -1,11 +1,11 @@
 ﻿<#
 .SYNOPSIS
-  Installs everything Barre IA needs next to this repository: ComfyUI (portable), PhotoCraft (portable),
+  Installs everything CraftBar needs next to this repository: ComfyUI (portable), PhotoCraft (portable),
   the AI models, the bar's Python environment, and a launcher.
 
 .DESCRIPTION
   Layout (default <root> = the folder that contains this repository):
-    <root>\Assistant\      this repository (the bar)
+    <root>\CraftBar\       this repository (the bar)
     <root>\ComfyUI\        ComfyUI portable (NVIDIA)
     <root>\PhotoCraft\     PhotoCraft portable
     <root>\models\         shared model folders (ComfyUI reads them through extra_model_paths.yaml)
@@ -20,7 +20,7 @@
 .PARAMETER SkipViTMatte
   Do not download ViTMatte (only used by the optional "refine hair" setting).
 .PARAMETER NoShortcut
-  Do not create the 'PhotoCraft IA' shortcuts.
+  Do not create the 'PhotoCraft CraftBar' shortcuts.
 .PARAMETER Yes
   Do not ask for confirmation.
 
@@ -112,7 +112,7 @@ function Get-Download($Url, $Dest, [long]$Size = 0, [string]$Sha = '') {
 }
 
 # ---------------------------------------------------------------------------------------------------
-Write-Host "Barre IA installer" -ForegroundColor Green
+Write-Host "CraftBar installer" -ForegroundColor Green
 Info "repository : $Repo"
 Info "install to : $Root"
 
@@ -168,8 +168,8 @@ if (Test-Path (Join-Path $Comfy 'python_embeded\python.exe')) {
     Remove-Item -Recurse -Force $tmp
 }
 $extra = @"
-# Written by Barre IA's install.ps1: models live outside ComfyUI (they survive its updates).
-barre_ia:
+# Written by CraftBar's install.ps1: models live outside ComfyUI (they survive its updates).
+craftbar:
     base_path: $($ModelsDir.Replace('\', '/'))/
     is_default: true
     checkpoints: checkpoints/
@@ -193,10 +193,10 @@ if ((Test-Path $yaml) -and ((Get-Content -Raw $yaml) -match [regex]::Escape($mod
     Set-Content -Encoding UTF8 -Path $yaml -Value $extra
     Info 'extra_model_paths.yaml written'
 }
-$node = Join-Path $Comfy 'ComfyUI\custom_nodes\barre_ia_matting'
+$node = Join-Path $Comfy 'ComfyUI\custom_nodes\craftbar_nodes'
 if (-not (Test-Path $node)) {
-    New-Item -ItemType Junction -Path $node -Target (Join-Path $Repo 'comfy_nodes\barre_ia_matting') | Out-Null
-    Info 'custom node linked: barre_ia_matting'
+    New-Item -ItemType Junction -Path $node -Target (Join-Path $Repo 'comfy_nodes\craftbar_nodes') | Out-Null
+    Info 'custom node linked: craftbar_nodes'
 } else { Info 'custom node already linked' }
 
 # ---------------------------------------------------------------------------------------------------
@@ -255,16 +255,16 @@ if ($Root -ne $defaultRoot) {
 if ($NoShortcut) { Info 'shortcuts skipped (-NoShortcut)' } else {
 $shell = New-Object -ComObject WScript.Shell
 foreach ($dir in @($Root, [Environment]::GetFolderPath('Desktop'))) {
-    $lnk = $shell.CreateShortcut((Join-Path $dir 'PhotoCraft IA.lnk'))
+    $lnk = $shell.CreateShortcut((Join-Path $dir 'PhotoCraft CraftBar.lnk'))
     $lnk.TargetPath = Join-Path $Repo '.venv\Scripts\pythonw.exe'
-    $lnk.Arguments = '-m assistant.launch'
+    $lnk.Arguments = '-m craftbar.launch'
     $lnk.WorkingDirectory = $Repo
     $lnk.IconLocation = (Join-Path $PhotoCraft 'photocraft.exe') + ',0'
-    $lnk.Description = 'PhotoCraft with the Barre IA (local AI)'
+    $lnk.Description = 'PhotoCraft with CraftBar (local AI)'
     $lnk.Save()
 }
-Info "shortcut 'PhotoCraft IA' created in $Root and on the desktop"
+Info "shortcut 'PhotoCraft CraftBar' created in $Root and on the desktop"
 }
 
-Write-Host "`nDone. Start 'PhotoCraft IA' (desktop shortcut)." -ForegroundColor Green
+Write-Host "`nDone. Start 'PhotoCraft CraftBar' (desktop shortcut)." -ForegroundColor Green
 Write-Host 'The first generation takes longer: ComfyUI starts and loads the models.'

@@ -4,7 +4,7 @@ from pathlib import Path
 import pytest
 from PIL import Image
 
-from assistant.pc import BRIDGE_DIR, PhotoCraft
+from craftbar.pc import BRIDGE_DIR, PhotoCraft
 
 pytestmark = pytest.mark.live
 FIX = Path(__file__).parent / "fixtures" / "cat.png"

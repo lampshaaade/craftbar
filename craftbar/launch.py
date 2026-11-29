@@ -1,5 +1,5 @@
 """Start everything: PhotoCraft with its control channel (if not running yet), then the bar, which starts
-ComfyUI hidden on its own. Paths come from assistant.config (config.toml / BARRE_ROOT)."""
+ComfyUI hidden on its own. Paths come from craftbar.config (config.toml / CRAFTBAR_ROOT)."""
 from __future__ import annotations
 
 import subprocess

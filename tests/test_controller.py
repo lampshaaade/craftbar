@@ -1,5 +1,5 @@
-from assistant.controller import BAR_SIZE, layout
-from assistant.pc import DocState
+from craftbar.controller import BAR_SIZE, layout
+from craftbar.pc import DocState
 
 
 def _st(**kw):

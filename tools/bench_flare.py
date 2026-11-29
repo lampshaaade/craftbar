@@ -6,10 +6,10 @@ sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 import numpy as np
 from PIL import Image, ImageDraw
 
-import assistant.remove as rm
-from assistant.actions import Actions
-from assistant.comfy import ComfyClient
-from assistant.config import PATHS
+import craftbar.remove as rm
+from craftbar.actions import Actions
+from craftbar.comfy import ComfyClient
+from craftbar.config import PATHS
 
 c = ComfyClient()
 A = Actions(None, c)

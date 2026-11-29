@@ -1,7 +1,7 @@
 import numpy as np
 from PIL import Image, ImageDraw
 
-from assistant.remove import erase_mask, grain_match, prompt_points
+from craftbar.remove import erase_mask, grain_match, prompt_points
 
 
 def _ellipse(size, box):
@@ -51,14 +51,14 @@ def test_grain_match_restores_the_noise_of_the_surroundings():
     mask[60:140, 60:140] = True
     filled[mask] = 150                                # a perfectly smooth patch
     out = grain_match(filled, orig, mask)
-    from assistant.remove import _highpass
+    from craftbar.remove import _highpass
     assert abs(_highpass(out)[mask].std() - _highpass(orig)[~mask].std()) < 1.0
     assert np.array_equal(out[~mask], orig[~mask])
     assert abs(out[mask].astype(float).mean() - 150) < 1.5   # adds grain, not a colour shift
 
 
 def test_first_credible_candidate_wins():
-    from assistant.remove import choose_erase
+    from craftbar.remove import choose_erase
     sel = np.zeros((300, 400), bool)
     sel[40:260, 40:360] = True
     full_obj = _ellipse((400, 300), (150, 110, 250, 190))
@@ -76,7 +76,7 @@ def test_first_credible_candidate_wins():
 
 
 def test_shadow_next_to_the_object_is_found_but_distant_dark_things_are_not():
-    from assistant.remove import shadow_region
+    from craftbar.remove import shadow_region
     h, w = 300, 400
     img = np.full((h, w, 3), 200, np.uint8)
     obj = _ellipse((w, h), (160, 80, 240, 180))
@@ -93,7 +93,7 @@ def test_shadow_next_to_the_object_is_found_but_distant_dark_things_are_not():
 
 
 def test_tone_match_removes_a_tint_step_at_the_border_of_the_fill():
-    from assistant.remove import tone_match
+    from craftbar.remove import tone_match
     rng = np.random.default_rng(1)
     y, x = np.mgrid[0:300, 0:300]
     orig = np.stack([150 + 0.1 * x, 120 + 0.05 * y, 100 + 0 * x], -1) + rng.normal(0, 1, (300, 300, 3))
@@ -129,7 +129,7 @@ def _lamp_scene():
 
 
 def test_light_effects_attached_to_the_object_are_taken_with_it():
-    from assistant.remove import effect_region
+    from craftbar.remove import effect_region
     img, fill, obj, other, rays = _lamp_scene()
     sel = np.ones(obj.shape, bool)
     e = effect_region(img, fill, sel, obj)
@@ -140,7 +140,7 @@ def test_light_effects_attached_to_the_object_are_taken_with_it():
 
 
 def test_effect_region_still_catches_cast_shadows():
-    from assistant.remove import effect_region
+    from craftbar.remove import effect_region
     h, w = 300, 400
     img = np.full((h, w, 3), 200, np.uint8)
     obj = _ellipse((w, h), (160, 80, 240, 180))
@@ -159,7 +159,7 @@ def test_a_small_lamp_in_a_big_selection_for_its_flare_is_still_the_object():
 
 def test_bright_differences_are_ignored_when_the_object_does_not_emit_light():
     """A cat is not a lamp: where the first fill is a bit off (lighter), nothing bright gets attached."""
-    from assistant.remove import effect_region
+    from craftbar.remove import effect_region
     h, w = 300, 400
     img = np.full((h, w, 3), 150, np.uint8)
     obj = _ellipse((w, h), (170, 100, 230, 200))
@@ -171,7 +171,7 @@ def test_bright_differences_are_ignored_when_the_object_does_not_emit_light():
 
 
 def test_membrane_removes_a_colour_blob_in_the_middle_of_a_big_fill():
-    from assistant.remove import membrane_fill
+    from craftbar.remove import membrane_fill
     rng = np.random.default_rng(3)
     y, x = np.mgrid[0:400, 0:400]
     orig = np.stack([170 + 0.08 * x, 140 + 0.05 * y, 120 + 0 * x], -1) + rng.normal(0, 1.5, (400, 400, 3))
@@ -187,7 +187,7 @@ def test_membrane_removes_a_colour_blob_in_the_middle_of_a_big_fill():
 
 
 def test_smooth_surroundings_are_told_apart_from_structured_ones():
-    from assistant.remove import surround_is_smooth
+    from craftbar.remove import surround_is_smooth
     rng = np.random.default_rng(4)
     y, x = np.mgrid[0:300, 0:300]
     ceiling = np.stack([170 + 0.05 * x] * 3, -1) + rng.normal(0, 1.2, (300, 300, 3))
@@ -200,7 +200,7 @@ def test_smooth_surroundings_are_told_apart_from_structured_ones():
 
 
 def test_membrane_can_drop_the_fill_detail_on_plain_surfaces():
-    from assistant.remove import membrane_fill
+    from craftbar.remove import membrane_fill
     y, x = np.mgrid[0:300, 0:300]
     orig = np.stack([160 + 0.05 * x] * 3, -1)
     mask = _ellipse((300, 300), (80, 80, 220, 220))

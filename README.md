@@ -1,4 +1,4 @@
-# Barre IA: a local, Photoshop-style AI bar for PhotoCraft
+# CraftBar: a local, Photoshop-style AI bar for PhotoCraft
 
 A contextual task bar that sits on [PhotoCraft](https://github.com/storytold/photocraft) (the open-source,
 Photoshop-like image editor) and runs generative AI **locally** through [ComfyUI](https://github.com/Comfy-Org/ComfyUI):
@@ -32,22 +32,22 @@ generative layers; selecting the layer again brings its variants back.
 ## Install
 
 ```powershell
-git clone https://github.com/<you>/barre-ia.git C:\AI\Assistant
-cd C:\AI\Assistant
+git clone https://github.com/lampshaaade/craftbar.git C:\AI\CraftBar
+cd C:\AI\CraftBar
 powershell -ExecutionPolicy Bypass -File .\install.ps1
 ```
 
 The installer puts everything next to the repository folder (`C:\AI\ComfyUI`, `C:\AI\PhotoCraft`,
 `C:\AI\models`...), downloads ComfyUI portable, PhotoCraft portable and the models (each file checked against its
 SHA-256), creates the bar's Python environment with [uv](https://docs.astral.sh/uv/), links the bar's ComfyUI
-nodes, and creates a **PhotoCraft IA** shortcut on the desktop. It can be run again at any time: finished
+nodes, and creates a **PhotoCraft CraftBar** shortcut on the desktop. It can be run again at any time: finished
 downloads are kept and interrupted ones resume.
 
 Options: `-Root D:\Somewhere` (install elsewhere), `-SkipModels`, `-SkipViTMatte`, `-NoShortcut`, `-Yes`.
 
 ## Use
 
-Start **PhotoCraft IA**. It opens PhotoCraft with its control channel, and the bar; ComfyUI starts hidden in the
+Start **PhotoCraft CraftBar**. It opens PhotoCraft with its control channel, and the bar; ComfyUI starts hidden in the
 background (the first generation takes longer while the models load). Make a selection, pick the crop tool or
 select a cut-out layer: the bar shows what can be done there. The **⋯** menu has the canvas-expansion presets,
 the number of variants, the colour harmonization panel and a few settings.
@@ -58,7 +58,7 @@ remove background ~8 s, remove object ~45 s.
 ## Configuration
 
 By default every folder sits next to the repository. To move them, create `config.toml` at the repository root
-(the installer does it for `-Root`) or set `BARRE_ROOT`:
+(the installer does it for `-Root`) or set `CRAFTBAR_ROOT`:
 
 ```toml
 root = "D:/AI"
@@ -68,19 +68,19 @@ models = "E:/models"
 ```
 
 Keys: `comfy`, `models`, `photocraft`, `bridge` (PhotoCraft's automation folder), `outputs`, `logs`.
-Logs: `<root>/logs/comfyui.log`, `<root>/logs/barre.err` (`BARRE_DEBUG=1` adds `barre.log`).
+Logs: `<root>/logs/comfyui.log`, `<root>/logs/craftbar.err` (`CRAFTBAR_DEBUG=1` adds `craftbar.log`).
 
 ## How it works
 
-- `assistant/pc.py`: client for PhotoCraft's JSON control channel (127.0.0.1:7878): pixels in and out,
+- `craftbar/pc.py`: client for PhotoCraft's JSON control channel (127.0.0.1:7878): pixels in and out,
   selections, masks, layers, crop.
-- `assistant/comfy.py`: ComfyUI client (hidden start, upload, run with progress, cancel); `workflows/*.json` are
+- `craftbar/comfy.py`: ComfyUI client (hidden start, upload, run with progress, cancel); `workflows/*.json` are
   API-format workflows with `$PLACEHOLDERS`.
-- `assistant/actions.py`: the actions and their variants; `matte.py` (cut-outs), `remove.py` (object removal),
+- `craftbar/actions.py`: the actions and their variants; `matte.py` (cut-outs), `remove.py` (object removal),
   `adjust.py` / `color.py` (harmonization), `geometry.py` (crops, expansion, bar placement).
-- `assistant/app.py` + `assistant/ui/`: the bar window (pywebview), owned by PhotoCraft's window.
-- `assistant/launch.py`: starts PhotoCraft with its control channel, then the bar.
-- `comfy_nodes/barre_ia_matting/`: ComfyUI nodes for high-resolution matting, ViTMatte and LaMa.
+- `craftbar/app.py` + `craftbar/ui/`: the bar window (pywebview), owned by PhotoCraft's window.
+- `craftbar/launch.py`: starts PhotoCraft with its control channel, then the bar.
+- `comfy_nodes/craftbar_nodes/`: ComfyUI nodes for high-resolution matting, ViTMatte and LaMa.
 
 PhotoCraft 0.23.1 does not report the canvas position nor the pending crop frame; the bar estimates the first
 from the window, zoom and view centre, and recovers the second by committing the crop and locating the old image
@@ -116,13 +116,13 @@ The test image `tests/fixtures/cat.png` was generated with Qwen-Image 2.1.
 
 ## En français
 
-**Barre IA** est une barre contextuelle façon Photoshop pour PhotoCraft, qui fait tourner l'IA générative **en
+**CraftBar** est une barre contextuelle façon Photoshop pour PhotoCraft, qui fait tourner l'IA générative **en
 local** via ComfyUI : remplissage génératif, suppression d'objet, extension de la toile, détourage, nouvel
 arrière-plan, harmonisation des couleurs, génération d'image, avec 1 ou 3 variantes à parcourir.
 
 Installation : cloner le dépôt, puis lancer `powershell -ExecutionPolicy Bypass -File .\install.ps1`. Il faut
 Windows, une carte NVIDIA de 10 Go de mémoire vidéo ou plus, 32 Go de mémoire vive et environ 30 Go d'espace
-disque. Ensuite, lancer le raccourci **PhotoCraft IA** du bureau.
+disque. Ensuite, lancer le raccourci **PhotoCraft CraftBar** du bureau.
 
 Les modèles sont téléchargés depuis leurs sources officielles et restent soumis à leurs propres licences
 (voir le tableau ci-dessus) ; celle de Qwen-Image 2.1 limite notamment l'usage commercial.

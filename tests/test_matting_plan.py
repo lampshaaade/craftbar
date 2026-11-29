@@ -4,7 +4,7 @@ from pathlib import Path
 import numpy as np
 from PIL import Image, ImageDraw
 
-sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "comfy_nodes" / "barre_ia_matting"))
+sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "comfy_nodes" / "craftbar_nodes"))
 from plan import BG, FG, UNKNOWN, make_trimap, merge_tiles, tile_plan  # noqa: E402
 
 

@@ -1,7 +1,7 @@
 import numpy as np
 import pytest
 
-from assistant.geometry import (
+from craftbar.geometry import (
     bar_beside, bar_position, context_rect, expand_mask, expand_plan, expand_preset,
     feather_px, gen_size,
 )
@@ -120,7 +120,7 @@ def test_bar_beside():
 
 # ---- locate_offset (expand from a committed crop) ----------------------------
 from PIL import Image as _Image
-from assistant.geometry import locate_offset
+from craftbar.geometry import locate_offset
 
 
 def _noise(w, h, seed=1):
@@ -152,7 +152,7 @@ def test_locate_offset_on_a_smooth_photo_like_image():
 
 
 def test_match_error_zero_on_exact_and_high_on_rotated():
-    from assistant.geometry import match_error
+    from craftbar.geometry import match_error
     old = _noise(200, 150, seed=4)
     new = _Image.new("RGB", (260, 150), (255, 255, 255))
     new.paste(old, (60, 0))
@@ -179,5 +179,5 @@ def test_locate_offset_cut_left_extend_right():
     new.paste(old, (-600, 0))
     off = locate_offset(old, new)
     assert off == (-600, 0)
-    from assistant.geometry import match_error
+    from craftbar.geometry import match_error
     assert match_error(old, new, off) < 1

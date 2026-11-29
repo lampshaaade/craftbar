@@ -4,7 +4,7 @@ import threading
 
 import pytest
 
-from assistant.pc import PhotoCraft, PhotoCraftUnavailable, estimate_canvas_area, image_rect_from_view
+from craftbar.pc import PhotoCraft, PhotoCraftUnavailable, estimate_canvas_area, image_rect_from_view
 
 
 class FakeServer:
@@ -111,7 +111,7 @@ def test_image_rect_from_view():
 
 def test_reconnects_before_call_when_idle(server, monkeypatch):
     s, tok = server
-    import assistant.pc as pcmod
+    import craftbar.pc as pcmod
     now = [1000.0]
     monkeypatch.setattr(pcmod.time, "monotonic", lambda: now[0])
     pc = PhotoCraft(port=s.port, token_file=str(tok))
@@ -122,14 +122,14 @@ def test_reconnects_before_call_when_idle(server, monkeypatch):
 
 
 def test_task_bar_rect_is_made_screen_relative():
-    from assistant.pc import client_rect_to_screen
+    from craftbar.pc import client_rect_to_screen
     # PhotoCraft reports the task bar in points from its window's client area
     assert client_rect_to_screen([703, 963, 929, 999], (156, 157, 2076, 1180), ppp=1.0) == (859, 1120, 1085, 1156)
     assert client_rect_to_screen(None, (0, 0, 10, 10), ppp=1.0) is None
 
 
 def test_photocraft_window_is_matched_by_executable_not_title():
-    from assistant.pc import is_photocraft_exe
+    from craftbar.pc import is_photocraft_exe
     assert is_photocraft_exe(r"D:\Apps\PhotoCraft\photocraft.exe")
     assert not is_photocraft_exe(r"C:\Windows\explorer.exe")          # an Explorer window on the PhotoCraft folder
     assert not is_photocraft_exe(r"C:\Program Files\Mozilla Firefox\firefox.exe")
@@ -185,7 +185,7 @@ def test_layer_below_skips_hidden_layers(server, monkeypatch):
 def test_the_bar_having_focus_counts_as_photocraft_in_front():
     """Clicking 'Générer' gives the bar the focus: PhotoCraft is still the app in use, the bar must
     stay visible (it used to hide right after 'Démarrage de l'IA')."""
-    from assistant.pc import in_front
+    from craftbar.pc import in_front
     assert in_front(fg_pid=10, photocraft_pid=10, bar_pid=99)
     assert in_front(fg_pid=99, photocraft_pid=10, bar_pid=99)
     assert not in_front(fg_pid=55, photocraft_pid=10, bar_pid=99)
