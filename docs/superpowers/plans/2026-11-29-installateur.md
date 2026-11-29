@@ -249,6 +249,23 @@ Exit codes: 0 done, 1 error, 2 cancelled, 3 need_close_photocraft. Defaults: `-P
 - [ ] **Step 2: README:** install section becomes "Download `CraftBar-Setup.exe` (stable link), run it, SmartScreen: *More info → Run anyway*"; updates section; `install.ps1` moves to "Development / command line"; "Publishing a version: bump `__version__`, tag `vX.Y.Z`, push the tag".
 - [ ] **Step 3: Commit** `git add .github installer/fetch_tools.ps1 README.md .gitignore && git commit -m "CI, publication automatique des versions, README"`
 
+### Task 7b: First-launch tutorial (spec `docs/superpowers/specs/2026-11-29-tutoriel-design.md`)
+
+**Files:**
+- Create: `craftbar/ui/tutorial.html`, `craftbar/ui/tutorial.js`, `craftbar/ui/tutorial.css`
+- Modify: `craftbar/app.py` (open/close the tutorial window, first-launch trigger, `Api.show_tutorial`, `Api.tutorial_done`), `craftbar/ui/index.html` + `app.js` (menu item "Revoir le tutoriel")
+- Test: `tests/test_app.py`
+
+**Interfaces:**
+- Consumes: `_load_settings()` / `_save_settings(**values)` in `craftbar/app.py`; `photocraft_hwnd()`; the bar's owner logic (`GWLP_HWNDPARENT`).
+- Produces: `App.maybe_show_tutorial(st)` (opens it once when `st.foreground` and `tutorial_done` is not set), `App.open_tutorial()` (creates or focuses the single tutorial window, centred on PhotoCraft's window), `Api.show_tutorial()`, `Api.tutorial_done()` (saves `tutorial_done=True`, closes the window).
+
+- [ ] **Step 1: Write the failing tests** (`tests/test_app.py`): `test_tutorial_opens_once_on_first_launch` (settings in `tmp_path`, `open_tutorial` monkeypatched to count; two ticks with PhotoCraft in front → 1 call; none when PhotoCraft is not in front); `test_tutorial_not_shown_again_once_done` (`tutorial_done` saved → 0 calls); `test_menu_reopens_the_tutorial` (`Api.show_tutorial()` → 1 call even when done).
+- [ ] **Step 2: Run** `pytest tests/test_app.py -v` — Expected: FAIL.
+- [ ] **Step 3: Implement** the window (pywebview `create_window` from the GUI thread, frameless, 560 × 440, dark style shared with `style.css`) and the six pages with the spec's texts and simple inline SVG sketches; keyboard ←/→/Échap; the menu item in `index.html`.
+- [ ] **Step 4: Run** the tests, then restart the bar with `craftbar_settings.json` lacking `tutorial_done` and check by screenshot (each page to `H:\AI\outputs\checks	utorial_<n>.png`) that it opens over PhotoCraft, navigates, closes and does not come back; reopen from the menu.
+- [ ] **Step 5: Commit** `git commit -am "Tutoriel au premier lancement, à revoir depuis le menu"` (add new files).
+
 ### Task 8: Publish v0.1.0 and verify from the release
 
 **Files:** none new.
