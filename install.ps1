@@ -196,7 +196,10 @@ if (Test-Path (Join-Path $PhotoCraft 'photocraft.exe')) {
 } else {
     $zip = Join-Path $Downloads 'photocraft-windows-x64-portable.zip'
     Get-Download $PhotoCraftUrl $zip 143135209
-    Expand-Archive -Force $zip $PhotoCraft
+    # tar.exe (Windows 10 1803+) reads zip files; Expand-Archive fails on this one under PowerShell 5.1
+    New-Item -ItemType Directory -Force -Path $PhotoCraft | Out-Null
+    & tar.exe -xf $zip -C $PhotoCraft
+    if ($LASTEXITCODE -ne 0 -or -not (Test-Path (Join-Path $PhotoCraft 'photocraft.exe'))) { throw 'Could not extract PhotoCraft.' }
     Info "installed in $PhotoCraft"
 }
 New-Item -ItemType Directory -Force -Path $Bridge, (Join-Path $Root 'outputs'), (Join-Path $Root 'logs') | Out-Null
