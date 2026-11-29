@@ -1,0 +1,60 @@
+name: Release
+on:
+  push:
+    tags: ["v*"]
+permissions:
+  contents: write
+jobs:
+  release:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Install test dependencies
+        run: python -m pip install -e ".[dev]"
+      - name: Unit tests
+        run: python -m pytest
+      - name: Check the tag matches craftbar.__version__
+        shell: pwsh
+        run: |
+          $v = "${{ github.ref_name }}".TrimStart("v")
+          $code = python -c "import craftbar; print(craftbar.__version__)"
+          if ($v -ne $code) { throw "tag v$v does not match craftbar.__version__ $code" }
+          "VERSION=$v" | Out-File -FilePath $env:GITHUB_ENV -Append -Encoding utf8
+      - name: Build the code zip and the manifest
+        shell: pwsh
+        run: |
+          New-Item -ItemType Directory -Force dist | Out-Null
+          git archive --format=zip -o "dist/craftbar-$env:VERSION.zip" HEAD
+          python installer/build_manifest.py --version $env:VERSION --zip "dist/craftbar-$env:VERSION.zip" --out dist/components.json
+      - name: Fetch uv and 7zr
+        shell: powershell
+        run: .\installer\fetch_tools.ps1
+      - name: Build the installer
+        shell: pwsh
+        run: |
+          choco install innosetup -y --no-progress
+          $iscc = "${env:ProgramFiles(x86)}\Inno Setup 6\ISCC.exe"
+          & $iscc installer\craftbar.iss "/DMyVersion=$env:VERSION" /Odist
+          if ($LASTEXITCODE -ne 0) { throw "ISCC failed ($LASTEXITCODE)" }
+      - name: Scan the installer with Windows Defender
+        shell: pwsh
+        run: |
+          $mp = "$env:ProgramFiles\Windows Defender\MpCmdRun.exe"
+          if (-not (Test-Path $mp)) { Write-Warning "MpCmdRun.exe not available on this runner: scan skipped"; exit 0 }
+          & $mp -SignatureUpdate
+          & $mp -Scan -ScanType 3 -File "$PWD\dist\CraftBar-Setup.exe" -DisableRemediation
+          if ($LASTEXITCODE -ne 0) { throw "Windows Defender flagged CraftBar-Setup.exe (exit $LASTEXITCODE)" }
+      - name: Publish the release
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          git fetch --force --tags origin
+          git tag -l --format='%(contents)' "${{ github.ref_name }}" | Out-File -Encoding utf8 notes.txt
+          if ((Get-Item notes.txt).Length -lt 5) { "CraftBar $env:VERSION" | Out-File -Encoding utf8 notes.txt }
+          gh release create "${{ github.ref_name }}" dist/CraftBar-Setup.exe "dist/craftbar-$env:VERSION.zip" dist/components.json --title "CraftBar $env:VERSION" --notes-file notes.txt

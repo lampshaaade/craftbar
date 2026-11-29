@@ -15,6 +15,7 @@ $UvVersion = "0.11.21"
 $UvUrl = "https://github.com/astral-sh/uv/releases/download/$UvVersion/uv-x86_64-pc-windows-msvc.zip"
 $UvSha256 = "ace861f360c6de2babedc1607d0f454b6b09a820dbc8182dc15af927e4df9589"
 $SevenZipUrl = "https://www.7-zip.org/a/7zr.exe"
+$SevenZipSha256 = "256feca8e274e5da655e2a284fabafd9f554365eb164862089dacd4e8276d282"
 
 function Get-Sha256([string]$Path) {
     $sha = [Security.Cryptography.SHA256]::Create()
@@ -54,6 +55,11 @@ if ($Force -or -not (Test-Path $uvExe)) {
 $sevenZip = Join-Path $Bin "7zr.exe"
 if ($Force -or -not (Test-Path $sevenZip)) {
     Save-Url $SevenZipUrl "$sevenZip.tmp"
+    $actual = Get-Sha256 "$sevenZip.tmp"
+    if ($actual -ne $SevenZipSha256) {
+        Remove-Item "$sevenZip.tmp" -Force
+        throw "7zr.exe: wrong SHA-256 ($actual instead of $SevenZipSha256)"
+    }
     Move-Item "$sevenZip.tmp" $sevenZip -Force
 }
 
