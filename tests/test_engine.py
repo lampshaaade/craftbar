@@ -2,6 +2,7 @@
 import hashlib
 import json
 import os
+import shutil
 import subprocess
 import time
 from pathlib import Path
@@ -439,8 +440,9 @@ INSTALL = ROOT / "install.ps1"
 def run_install(tmp_path, manifest, *args, timeout=120):
     """install.ps1 against a fake manifest, a fake repository and a scratch root; never touches the desktop."""
     repo = tmp_path / "repo"
-    (repo / ".venv" / "Scripts").mkdir(parents=True, exist_ok=True)
-    (repo / ".venv" / "Scripts" / "python.exe").write_bytes(b"")
+    repo.mkdir(parents=True, exist_ok=True)
+    (repo / "pyproject.toml").write_text("[project]\nname = 'x'\nversion = '0'\ndependencies = []\n",
+                                         encoding="utf-8")
     cmd = [str(POWERSHELL), "-NoProfile", "-ExecutionPolicy", "Bypass", "-File", str(INSTALL),
            "-Root", str(tmp_path / "D"), "-Repo", str(repo), "-Manifest", str(manifest),
            "-SkipModels", "-NoShortcut", "-Yes", *[str(a) for a in args]]
@@ -493,3 +495,19 @@ def test_install_ps1_writes_the_missing_photocraft_version(tmp_path):
     assert proc.returncode == 0, proc.stdout + proc.stderr
     assert (pc / ".version").read_text(encoding="utf-8").strip() == "PhotoCraft test"
     assert (pc / "photocraft.exe").read_bytes() == b"old"
+
+
+@pytest.mark.skipif(shutil.which("uv") is None, reason="uv not on PATH")
+def test_install_ps1_runs_the_env_step_through_the_engine(tmp_path):
+    """The venv goes into the repository, uv's cache and Python under the root (nothing on C:)."""
+    manifest = write_manifest(tmp_path, [
+        {"id": "craftbar", "label": "CraftBar", "kind": "code", "url": "http://127.0.0.1:1/x.zip",
+         "size": 0, "sha256": "", "dest": "CraftBar"},
+    ])
+    proc = run_install(tmp_path, manifest, timeout=300)
+    assert proc.returncode == 0, proc.stdout + proc.stderr
+    assert "CraftBar (skipped)" in proc.stdout
+    assert "Python environment OK" in proc.stdout
+    assert (tmp_path / "repo" / ".venv" / "Scripts" / "python.exe").exists()
+    assert (tmp_path / "D" / ".uv" / "cache").is_dir()
+    assert not (tmp_path / "D" / "CraftBar").exists()

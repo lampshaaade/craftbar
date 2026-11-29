@@ -129,9 +129,9 @@ if ($manifestData) {
 
 # ---------------------------------------------------------------------------------------------------
 Step 'Installing components'
-$engineArgs = @('-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', $Engine, '-Root', $Root, '-Manifest', $Manifest, '-Lang', 'en')
-# Code and environment: this repository is the code, and its environment is made below.
-$skip = @('craftbar', 'env')
+$engineArgs = @('-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', $Engine, '-Root', $Root, '-Manifest', $Manifest, '-CodeDir', $Repo, '-Lang', 'en')
+# The code step is skipped (this repository is the code); the engine makes its environment and links its nodes.
+$skip = @('craftbar')
 if ($SkipViTMatte) { $skip += 'vitmatte' }
 $engineArgs += @('-Skip', ($skip -join ','))
 if ($SkipModels) { $engineArgs += '-NoModels' }
@@ -152,6 +152,20 @@ if (-not $sevenFound -and -not (Test-Path (Join-Path $Comfy 'python_embeded\pyth
         Move-Item -Force "$seven.part" $seven
     }
     $engineArgs += @('-SevenZip', $seven)
+}
+
+# uv.exe (the bar's environment): next to the engine, on the PATH, else installed from astral.sh.
+$uvFound = $false
+foreach ($d in @((Split-Path -Parent $Engine), (Join-Path (Split-Path -Parent $Engine) 'bin'))) {
+    if (Test-Path (Join-Path $d 'uv.exe')) { $uvFound = $true }
+}
+if (-not $uvFound -and (Get-Command uv.exe -ErrorAction SilentlyContinue)) { $uvFound = $true }
+if (-not $uvFound) {
+    Info 'installing uv (Python package manager, astral.sh)...'
+    powershell -NoProfile -ExecutionPolicy Bypass -Command 'irm https://astral.sh/uv/install.ps1 | iex' | Out-Null
+    $uvExe = Join-Path $env:USERPROFILE '.local\bin\uv.exe'
+    if (-not (Test-Path $uvExe)) { throw 'uv could not be installed; see https://docs.astral.sh/uv/' }
+    $engineArgs += @('-Uv', $uvExe)
 }
 
 $progressFile = Join-Path $Root 'logs\install-progress.txt'
@@ -223,35 +237,7 @@ if ($engineExit -ne 0) {
 }
 
 # ---------------------------------------------------------------------------------------------------
-Step "The bar's Python environment"
-$py = Join-Path $Repo '.venv\Scripts\python.exe'
-if (Test-Path $py) {
-    Info "already there: $py"
-} else {
-    $uv = Get-Command uv -ErrorAction SilentlyContinue
-    if (-not $uv) {
-        $local = Join-Path $PSScriptRoot 'installer\bin\uv.exe'
-        if (Test-Path $local) { $env:Path = "$(Split-Path -Parent $local);$env:Path" }
-        else {
-            Info 'installing uv (Python package manager, astral.sh)...'
-            powershell -NoProfile -ExecutionPolicy Bypass -Command 'irm https://astral.sh/uv/install.ps1 | iex' | Out-Null
-            $env:Path = "$env:USERPROFILE\.local\bin;$env:Path"
-        }
-        $uv = Get-Command uv -ErrorAction SilentlyContinue
-        if (-not $uv) { throw 'uv could not be installed; see https://docs.astral.sh/uv/' }
-    }
-    & uv venv --python 3.12 (Join-Path $Repo '.venv') | Out-Null
-    & uv pip install --python $py -r (Join-Path $Repo 'pyproject.toml')
-    if ($LASTEXITCODE -ne 0) { throw 'Could not install the Python packages.' }
-}
-
 Step 'Configuration and launcher'
-$node = Join-Path $Comfy 'ComfyUI\custom_nodes\craftbar_nodes'
-$nodeTarget = Join-Path $Repo 'comfy_nodes\craftbar_nodes'
-if ((Test-Path $nodeTarget) -and (Test-Path (Split-Path -Parent $node)) -and -not (Test-Path $node)) {
-    New-Item -ItemType Junction -Path $node -Target $nodeTarget | Out-Null
-    Info 'custom node linked: craftbar_nodes'
-}
 $defaultRoot = [IO.Path]::GetFullPath((Split-Path -Parent $Repo))
 $config = Join-Path $Repo 'config.toml'
 if ($Root -ne $defaultRoot) {

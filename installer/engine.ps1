@@ -9,6 +9,7 @@ param(
     [switch]$NoModels,
     [string]$SevenZip,
     [string]$Uv,
+    [string]$CodeDir,   # the bar's code folder (default <Root>\CraftBar): venv and ComfyUI node link
     [ValidateSet("fr", "en")][string]$Lang = "fr"
 )
 
@@ -693,7 +694,7 @@ function Install-ZipComponent($Component) {
 
 # Pseudo-item "env": the bar's Python environment, everything uv writes kept under <D>\.uv.
 function Install-PythonEnv($Component) {
-    $bar = Join-Path $script:RootPath $Component.dest
+    $bar = $script:CodeDir
     $pyproject = Join-Path $bar "pyproject.toml"
     if (-not [IO.File]::Exists($pyproject)) { throw (New-EngineError (Get-Text "no_pyproject" $pyproject)) }
     $uvExe = Find-Tool $Uv "uv.exe" @("uv.exe")
@@ -756,7 +757,7 @@ function Install-ComfyConfig($Component) {
 
     $nodes = Join-Path $inner "custom_nodes"
     $link = Join-Path $nodes "craftbar_nodes"
-    $target = Join-Path $script:RootPath "CraftBar\comfy_nodes\craftbar_nodes"
+    $target = Join-Path $script:CodeDir "comfy_nodes\craftbar_nodes"
     if (-not [IO.Directory]::Exists($target)) {
         Write-Log "no $target : custom node not linked"
         return
@@ -811,6 +812,8 @@ function Invoke-Engine() {
     $script:State = New-EngineState ""
     if (-not $Root) { throw (New-EngineError (Get-Text "no_root")) }
     $script:RootPath = [IO.Path]::GetFullPath($Root)
+    if ($CodeDir) { $script:CodeDir = [IO.Path]::GetFullPath($CodeDir) }
+    else { $script:CodeDir = Join-Path $script:RootPath "CraftBar" }
     $logs = Join-Path $script:RootPath "logs"
     [void][IO.Directory]::CreateDirectory($logs)
     $script:LogFile = Join-Path $logs "install.log"

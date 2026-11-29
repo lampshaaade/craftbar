@@ -459,3 +459,32 @@ def test_python_environment_is_created_with_uv_under_the_root(tmp_path):
     assert (root / "CraftBar" / ".venv" / "Scripts" / "python.exe").exists()
     assert any((root / ".uv" / "python").iterdir())   # Python itself lives under the root, not on C:
     assert (root / ".uv" / "cache").is_dir()
+
+
+def _comfy_archive(tmp_path):
+    return make_7z(tmp_path, "ComfyUI_windows_portable", {"python_embeded/python.exe": b"py", "ComfyUI/main.py": b"#"})
+
+
+@needs_7zr
+def test_code_dir_is_the_junction_target_and_a_stale_link_is_repaired(tmp_path):
+    archive = _comfy_archive(tmp_path)
+    base, stop = serve({"c.7z": archive})
+    try:
+        root = tmp_path / "D"
+        clone = tmp_path / "clone"
+        (clone / "comfy_nodes" / "craftbar_nodes").mkdir(parents=True)
+        moved = tmp_path / "moved"
+        (moved / "comfy_nodes" / "craftbar_nodes").mkdir(parents=True)
+        manifest = write_manifest(tmp_path, [comfy_component(f"{base}/c.7z", archive)])
+        args = ("-NoModels", "-SevenZip", SEVEN_ZIP)
+        code, progress, _ = run_engine(root, manifest, *args, "-CodeDir", clone)
+        assert code == 0, progress
+        link = root / "ComfyUI" / "ComfyUI" / "custom_nodes" / "craftbar_nodes"
+        assert link.resolve() == (clone / "comfy_nodes" / "craftbar_nodes").resolve()
+        # the clone moved: run again with the new folder, the link is repaired (old folder untouched)
+        code, progress, _ = run_engine(root, manifest, *args, "-CodeDir", moved)
+        assert code == 0, progress
+        assert link.resolve() == (moved / "comfy_nodes" / "craftbar_nodes").resolve()
+        assert (clone / "comfy_nodes" / "craftbar_nodes").is_dir()
+    finally:
+        stop()
