@@ -161,3 +161,13 @@ Les 3 variantes sont générées l'une après l'autre (graines différentes), et
 - **Nettoyage** : les îlots inférieurs à 5 % de la plus grande partie sont supprimés, et les trous fermés inférieurs à 1 % de l'image sont bouchés.
 - **Décontamination** : la couleur de l'ancien fond (moyenne locale des pixels sûrs du fond) est retirée des pixels semi-transparents. Le résultat est un calque « Sujet détouré » ; le calque d'origine est masqué sans être modifié.
 - **Harmoniser** et la recherche du « fond » ignorent les calques masqués : `layer_below` saute l'original caché.
+
+## Ajout du 29/11/2026 : détourage HR + ViTMatte (demandé par l'utilisateur, ajusté après essais)
+
+- **Nœuds ComfyUI maison** (`comfy_nodes/barre_ia_matting`, liés par jonction dans `ComfyUI/custom_nodes`) :
+  - `BarreIA_RemoveBackgroundHR` : le BiRefNet de ComfyUI à une résolution choisie. BiRefNet_HR-matting tourne en 2048 px avec normalisation ImageNet, alors que le nœud intégré est fixé à 1024.
+  - `BarreIA_ViTMatteRefine` : trimap tiré du masque, ViTMatte appliqué uniquement à la bande de contour, par tuiles de 768 px. La VRAM est libérée avant et rendue après.
+- **Essais sur le chien et le chat, avec nettoyage et décontamination** :
+  - HR 2048 seul est le meilleur : moustaches fines et nettes au lieu d'amas remplis de fond, pattes propres.
+  - HR + ViTMatte adoucit la fourrure, mais estompe les moustaches et inclut l'ombre sous les pattes.
+  - Le mode par défaut est donc **HR seul** ; ViTMatte devient l'option « Affiner les cheveux » du menu ⋯ (écart par rapport à la demande « les deux enchaînés », expliqué à l'utilisateur).

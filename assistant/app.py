@@ -359,6 +359,9 @@ class Api:
     def set_variations(self, n):
         self._app.variants = max(1, min(4, int(n)))
 
+    def set_hair_refine(self, on):
+        self._app.actions.hair_refine = bool(on)
+
     def set_native(self, on):
         self._app.actions.use_native = bool(on)
 

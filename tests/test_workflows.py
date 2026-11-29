@@ -38,6 +38,8 @@ def test_generate_prompt():
 
 VALUES = {
     "birefnet_mask": dict(IMAGE="a.png"),
+    "matte_hr": dict(IMAGE="a.png"),
+    "matte_hr_vitmatte": dict(IMAGE="a.png"),
     "sam3_mask": dict(IMAGE="a.png", PROMPT="cat"),
     "qwen_t2i": dict(PROMPT="x", SEED=1, W=1024, H=768),
     "qwen_fill": dict(IMAGE="a.png", REF="r.png", MASK="m.png", PROMPT="x", SEED=2),

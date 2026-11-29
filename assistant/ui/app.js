@@ -123,6 +123,7 @@ $(".grip").addEventListener("mousedown", () => api().dragged());
 $("#h-strength").addEventListener("input", (e) => { $("#h-strength-v").textContent = `${e.target.value} %`; });
 $("#pin").addEventListener("change", (e) => api().pin(e.target.checked));
 $("#native").addEventListener("change", (e) => api().set_native(e.target.checked));
+$("#hair").addEventListener("change", (e) => api().set_hair_refine(e.target.checked));
 window.addEventListener("focus", () => api()?.set_focused(true));
 window.addEventListener("blur", () => api()?.set_focused(false));
 window.addEventListener("pywebviewready", () => { api().ready().then((s) => bar.setState(s)); });

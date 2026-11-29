@@ -87,7 +87,7 @@ class FakeComfy:
     def run(self, prompt, on_progress=None):
         self.prompts.append(prompt)
         kinds = {n["class_type"] for n in prompt.values()}
-        if "RemoveBackground" in kinds or "SAM3_Detect" in kinds:
+        if kinds & {"RemoveBackground", "BarreIA_RemoveBackgroundHR", "SAM3_Detect"}:
             return [Image.new("RGB", (1000, 800), (self.mask_value,) * 3)]
         lat = next((n for n in prompt.values() if n["class_type"] == "EmptyLatentImage"), None)
         size = (lat["inputs"]["width"], lat["inputs"]["height"]) if lat else (512, 512)
@@ -609,3 +609,24 @@ def test_generated_layer_is_selected_so_its_variants_show():
     assert ("run", "layer.select", {"layer": r.session.layer_id}) in pc.calls
     r.session.show(1)
     assert pc.calls[-1] == ("run", "layer.select", {"layer": r.session.layer_id})
+
+
+def _workflow_kinds(comfy):
+    return [{n["class_type"] for n in p.values()} for p in comfy.prompts]
+
+
+def test_subject_isolation_uses_the_hr_matting_model_by_default():
+    pc = LayerPC(_state(active_layer=7))
+    comfy = SpeckComfy()
+    Actions(pc, comfy).remove_background()
+    kinds = _workflow_kinds(comfy)[0]
+    assert "BarreIA_RemoveBackgroundHR" in kinds and "BarreIA_ViTMatteRefine" not in kinds
+
+
+def test_hair_refine_option_adds_vitmatte():
+    pc = LayerPC(_state(active_layer=7))
+    comfy = SpeckComfy()
+    a = Actions(pc, comfy)
+    a.hair_refine = True
+    a.select_subject()
+    assert "BarreIA_ViTMatteRefine" in _workflow_kinds(comfy)[0]
