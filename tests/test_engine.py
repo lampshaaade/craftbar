@@ -430,3 +430,66 @@ def test_skip_accepts_groups_and_ids(tmp_path):
     assert int(progress["all_total"]) == 0
     assert not (root / "models" / "a.bin").exists()
     assert stop.log == []
+
+
+# ---------------------------------------------------------------- install.ps1 (console front-end)
+INSTALL = ROOT / "install.ps1"
+
+
+def run_install(tmp_path, manifest, *args, timeout=120):
+    """install.ps1 against a fake manifest, a fake repository and a scratch root; never touches the desktop."""
+    repo = tmp_path / "repo"
+    (repo / ".venv" / "Scripts").mkdir(parents=True, exist_ok=True)
+    (repo / ".venv" / "Scripts" / "python.exe").write_bytes(b"")
+    cmd = [str(POWERSHELL), "-NoProfile", "-ExecutionPolicy", "Bypass", "-File", str(INSTALL),
+           "-Root", str(tmp_path / "D"), "-Repo", str(repo), "-Manifest", str(manifest),
+           "-SkipModels", "-NoShortcut", "-Yes", *[str(a) for a in args]]
+    return subprocess.run(cmd, env=_env(), capture_output=True, text=True, errors="replace", timeout=timeout)
+
+
+def test_install_ps1_is_utf8_bom_with_crlf():
+    raw = INSTALL.read_bytes()
+    assert raw.startswith(b"\xef\xbb\xbf")
+    assert b"\n" not in raw.replace(b"\r\n", b"")
+
+
+def test_install_ps1_uses_the_engine(tmp_path):
+    import io
+    import zipfile
+    buf = io.BytesIO()
+    with zipfile.ZipFile(buf, "w") as z:
+        z.writestr("photocraft.exe", b"exe")
+    zdata = buf.getvalue()
+    data = payload(5_000)
+    base, stop = serve({"pc.zip": zdata, "m.bin": data})
+    try:
+        manifest = write_manifest(tmp_path, [
+            {"id": "photocraft", "label": "PhotoCraft test", "kind": "zip", "url": f"{base}/pc.zip",
+             "size": len(zdata), "sha256": hashlib.sha256(zdata).hexdigest(), "dest": "PhotoCraft",
+             "marker": "photocraft.exe", "app": "photocraft"},
+            file_component("model", f"{base}/m.bin", data, r"models\m.bin"),
+        ])
+        proc = run_install(tmp_path, manifest)
+    finally:
+        stop()
+    out = proc.stdout
+    assert proc.returncode == 0, out + proc.stderr
+    assert "PhotoCraft test OK" in out
+    assert "Fichier model OK" not in out and "Fichier model" in out   # -SkipModels: reported as skipped
+    assert (tmp_path / "D" / "PhotoCraft" / "photocraft.exe").exists()
+    assert not (tmp_path / "D" / "models" / "m.bin").exists()
+
+
+def test_install_ps1_writes_the_missing_photocraft_version(tmp_path):
+    """An install made by the old install.ps1 has no .version: it must not be extracted again."""
+    pc = tmp_path / "D" / "PhotoCraft"
+    pc.mkdir(parents=True)
+    (pc / "photocraft.exe").write_bytes(b"old")
+    manifest = write_manifest(tmp_path, [
+        {"id": "photocraft", "label": "PhotoCraft test", "kind": "zip", "url": "http://127.0.0.1:1/x.zip",
+         "size": 10, "sha256": "0" * 64, "dest": "PhotoCraft", "marker": "photocraft.exe", "app": "photocraft"},
+    ])
+    proc = run_install(tmp_path, manifest)
+    assert proc.returncode == 0, proc.stdout + proc.stderr
+    assert (pc / ".version").read_text(encoding="utf-8").strip() == "PhotoCraft test"
+    assert (pc / "photocraft.exe").read_bytes() == b"old"

@@ -1,7 +1,7 @@
 ﻿<#
 .SYNOPSIS
   Installs everything CraftBar needs next to this repository: ComfyUI (portable), PhotoCraft (portable),
-  the AI models, the bar's Python environment, and a launcher.
+  the AI models, the bar's Python environment, and a launcher. Console front-end of installer\engine.ps1.
 
 .DESCRIPTION
   Layout (default <root> = the folder that contains this repository):
@@ -10,7 +10,8 @@
     <root>\PhotoCraft\     PhotoCraft portable
     <root>\models\         shared model folders (ComfyUI reads them through extra_model_paths.yaml)
     <root>\photocraft-bridge\, outputs\, logs\
-  Safe to run again: finished downloads are kept (size checked), interrupted ones resume, every
+  The downloads and extractions are done by installer\engine.ps1 (the same engine as the CraftBar-Setup
+  wizard). Safe to run again: finished downloads are kept (size checked), interrupted ones resume, every
   download is checked against its SHA-256, existing installs are left alone.
 
 .PARAMETER Root
@@ -32,83 +33,44 @@ param(
     [switch]$SkipModels,
     [switch]$SkipViTMatte,
     [switch]$NoShortcut,
-    [switch]$Yes
+    [switch]$Yes,
+    # Hidden (tests): another component list, and another repository folder.
+    [string]$Manifest = (Join-Path $PSScriptRoot 'installer\components.json'),
+    [string]$Repo = $PSScriptRoot
 )
 
 $ErrorActionPreference = 'Stop'
 $ProgressPreference = 'SilentlyContinue'   # Invoke-WebRequest is very slow with its progress bar
-$Repo = $PSScriptRoot
+$Repo = [IO.Path]::GetFullPath($Repo)
 $Root = [IO.Path]::GetFullPath($Root)
-
-$ComfyUrl = 'https://github.com/Comfy-Org/ComfyUI/releases/download/v0.46.0/ComfyUI_windows_portable_nvidia.7z'
-$PhotoCraftUrl = 'https://github.com/storytold/photocraft/releases/download/v0.23.1/photocraft-0.23.1-windows-x64-portable.zip'
-$SevenZipUrl = 'https://www.7-zip.org/a/7zr.exe'
-# Windows' own tools (another curl or tar on the PATH, e.g. Git's, may behave differently)
+$Engine = Join-Path $PSScriptRoot 'installer\engine.ps1'
+# Windows' own tools (another curl on the PATH, e.g. Git's, may behave differently)
 $Curl = Join-Path $env:SystemRoot 'System32\curl.exe'
-$Tar = Join-Path $env:SystemRoot 'System32\tar.exe'
-
-$HF = 'https://huggingface.co'
-$Models = @(
-    @{ Path = 'diffusion_models\qwen_image_2.1_turbo_int8_convrot.safetensors'; Size = 7256787829
-       Sha = '8144a0182964aa8403ad6dbc011db837304167d235161b9aabaa8532e967314c'
-       Url = "$HF/Comfy-Org/Qwen-Image-2.1/resolve/main/diffusion_models/qwen_image_2.1_turbo_int8_convrot.safetensors" },
-    @{ Path = 'text_encoders\qwen3vl_8b_int8_convrot.safetensors'; Size = 9350798360
-       Sha = '8bfd0f6e12abf2d2d697ecc888e5e90b0d6741d6708f05799f53afa560452e8f'
-       Url = "$HF/Comfy-Org/Qwen-Image-2.1/resolve/main/text_encoders/qwen3vl_8b_int8_convrot.safetensors" },
-    @{ Path = 'vae\qwen_image_2.1_vae_bf16.safetensors'; Size = 675509688
-       Sha = 'bb21f7473051e1ac368515dd3f2e15cd44d7a11748ee8823e1ddca3e4876b7c9'
-       Url = "$HF/Comfy-Org/Qwen-Image-2.1/resolve/main/vae/qwen_image_2.1_vae_bf16.safetensors" },
-    @{ Path = 'background_removal\birefnet_hr_matting.safetensors'; Size = 444473596
-       Sha = 'a5a4de698739ea5e0e8bbab28e1b293dde95092b87a442d566cbc585c53cef55'
-       Url = "$HF/ZhengPeng7/BiRefNet_HR-matting/resolve/main/model.safetensors" },
-    @{ Path = 'checkpoints\sam3.1_multiplex_fp16.safetensors'; Size = 1745546848
-       Sha = '9ba99c92703c2e8b4f47de2d34a539bb8e18923049e238b780d70dbe6368eb03'
-       Url = "$HF/Comfy-Org/sam3.1/resolve/main/checkpoints/sam3.1_multiplex_fp16.safetensors" },
-    @{ Path = 'inpaint\big-lama.pt'; Size = 205669692
-       Sha = '344c77bbcb158f17dd143070d1e789f38a66c04202311ae3a258ef66667a9ea9'
-       Url = 'https://github.com/Sanster/models/releases/download/add_big_lama/big-lama.pt' }
-)
-$ViTMatte = @(
-    @{ Path = 'vitmatte\vitmatte-base-composition-1k\config.json'; Size = 783
-       Sha = '67d70e8cbd850adfde5714af6e1b4078cd266b8867a362cdf6023f1f9e045634'
-       Url = "$HF/hustvl/vitmatte-base-composition-1k/resolve/main/config.json" },
-    @{ Path = 'vitmatte\vitmatte-base-composition-1k\preprocessor_config.json'; Size = 284
-       Sha = '0db558038b96a3f5c97e46d4ec8966fcc479e9aa58a391bca60b5094a5f7fee0'
-       Url = "$HF/hustvl/vitmatte-base-composition-1k/resolve/main/preprocessor_config.json" },
-    @{ Path = 'vitmatte\vitmatte-base-composition-1k\pytorch_model.bin'; Size = 386836309
-       Sha = 'b2521bcc4b719fb24611c39605b6642162fd7502e69b3cc846506ca921757b41'
-       Url = "$HF/hustvl/vitmatte-base-composition-1k/resolve/main/pytorch_model.bin" }
-)
 
 function Step($text) { Write-Host "`n==> $text" -ForegroundColor Cyan }
 function Info($text) { Write-Host "    $text" }
 function Warn($text) { Write-Host "    ! $text" -ForegroundColor Yellow }
 
-function Get-Sha256($File) {
-    <# .NET directly: Get-FileHash is missing from some PowerShell 5.1 sessions. #>
-    $stream = [IO.File]::OpenRead($File)
-    try { $bytes = [Security.Cryptography.SHA256]::Create().ComputeHash($stream) } finally { $stream.Dispose() }
-    return (($bytes | ForEach-Object { $_.ToString('x2') }) -join '')
+function Read-Progress($Path) {
+    # The engine's key=value progress file (rewritten atomically): Values hashtable and Items list.
+    $values = @{}; $items = @()
+    $lines = $null
+    try { $lines = [IO.File]::ReadAllLines($Path, [Text.Encoding]::UTF8) } catch { return $null }
+    foreach ($line in $lines) {
+        $i = $line.IndexOf('=')
+        if ($i -lt 1) { continue }
+        $key = $line.Substring(0, $i); $value = $line.Substring($i + 1)
+        if ($key -eq 'item') {
+            $p = $value.Split('|')
+            if ($p.Count -ge 3) { $items += , @($p[0], (($p[1..($p.Count - 2)]) -join '|'), $p[-1]) }
+        } else { $values[$key] = $value }
+    }
+    return @{ Values = $values; Items = $items }
 }
 
-function Get-Download($Url, $Dest, [long]$Size = 0, [string]$Sha = '') {
-    <# Resumable download (curl.exe ships with Windows 10+), then size and SHA-256 check. #>
-    New-Item -ItemType Directory -Force -Path (Split-Path -Parent $Dest) | Out-Null
-    if ((Test-Path $Dest) -and ($Size -eq 0 -or (Get-Item $Dest).Length -eq $Size)) {
-        Info "already there: $(Split-Path -Leaf $Dest)"
-        return
-    }
-    $part = "$Dest.part"
-    Info "downloading $(Split-Path -Leaf $Dest)$(if ($Size) { ' ({0:N1} GB)' -f ($Size / 1GB) })"
-    & $Curl -L --fail --retry 5 --retry-delay 5 -C - --progress-bar -o $part $Url
-    if ($LASTEXITCODE -ne 0) { throw "Download failed ($LASTEXITCODE): $Url" }
-    if ($Size -and (Get-Item $part).Length -ne $Size) { throw "Wrong size for $Dest; run the installer again to resume." }
-    if ($Sha) {
-        Info 'checking SHA-256...'
-        $h = Get-Sha256 $part
-        if ($h -ne $Sha) { Remove-Item $part; throw "Checksum mismatch for $Dest (file removed, run again)." }
-    }
-    Move-Item -Force $part $Dest
+function Format-Size([double]$Bytes) {
+    if ($Bytes -ge 1GB) { return ('{0:N1} GB' -f ($Bytes / 1GB)) }
+    return ('{0:N0} MB' -f ($Bytes / 1MB))
 }
 
 # ---------------------------------------------------------------------------------------------------
@@ -128,10 +90,12 @@ $ram = (Get-CimInstance Win32_ComputerSystem).TotalPhysicalMemory / 1GB
 Info ("RAM: {0:N0} GB" -f $ram)
 if ($ram -lt 30) { Warn 'Less than 32 GB of RAM: the models may not fit.' }
 New-Item -ItemType Directory -Force -Path $Root | Out-Null
+$needed = if ($SkipModels) { 8 } else { 30 }
 $free = (Get-PSDrive -Name ($Root.Substring(0, 1))).Free / 1GB
-Info ("free space on {0}: {1:N0} GB (about 30 GB needed)" -f $Root.Substring(0, 2), $free)
-if ($free -lt 30) { throw 'Not enough free disk space.' }
-if (-not (Test-Path $Curl) -or -not (Test-Path $Tar)) { throw 'curl.exe / tar.exe not found in System32 (Windows 10 1803 or later needed).' }
+Info ("free space on {0}: {1:N0} GB (about {2} GB needed)" -f $Root.Substring(0, 2), $free, $needed)
+if ($free -lt $needed) { throw 'Not enough free disk space.' }
+if (-not (Test-Path $Curl)) { throw 'curl.exe not found in System32 (Windows 10 1803 or later needed).' }
+if (-not (Test-Path $Engine)) { throw "Install engine not found: $Engine" }
 
 if (-not $Yes) {
     Write-Host ''
@@ -142,109 +106,152 @@ if (-not $Yes) {
     if ($answer -notmatch '^(y|yes|o|oui)$') { Write-Host 'Cancelled.'; exit 1 }
 }
 
-$Downloads = Join-Path $Root 'downloads'
-$Comfy = Join-Path $Root 'ComfyUI'
 $PhotoCraft = Join-Path $Root 'PhotoCraft'
-$ModelsDir = Join-Path $Root 'models'
-$Bridge = Join-Path $Root 'photocraft-bridge'
+$Comfy = Join-Path $Root 'ComfyUI'
 
 # ---------------------------------------------------------------------------------------------------
-Step 'ComfyUI (portable, NVIDIA)'
-if (Test-Path (Join-Path $Comfy 'python_embeded\python.exe')) {
-    Info "already installed in $Comfy"
-} else {
-    $seven = Join-Path $Downloads '7zr.exe'
-    Get-Download $SevenZipUrl $seven
-    $archive = Join-Path $Downloads 'ComfyUI_windows_portable_nvidia.7z'
-    Get-Download $ComfyUrl $archive 2085169944
-    $tmp = Join-Path $Downloads 'comfy-extract'
-    if (Test-Path $tmp) { Remove-Item -Recurse -Force $tmp }
-    Info 'extracting (a few minutes)...'
-    & $seven x $archive "-o$tmp" -y | Out-Null
-    if ($LASTEXITCODE -ne 0) { throw '7-Zip could not extract ComfyUI.' }
-    $top = Get-ChildItem $tmp -Directory | Where-Object { Test-Path (Join-Path $_.FullName 'python_embeded') } | Select-Object -First 1
-    if (-not $top) { throw 'Unexpected ComfyUI archive layout.' }
-    Move-Item $top.FullName $Comfy
-    Remove-Item -Recurse -Force $tmp
+# An install made by the previous install.ps1 has no PhotoCraft\.version: record it (the engine compares
+# it with the manifest label), or the engine would extract PhotoCraft again and ask to close it.
+$manifestData = $null
+try { $manifestData = Get-Content -Raw -Encoding UTF8 -LiteralPath $Manifest | ConvertFrom-Json } catch { }
+if ($manifestData) {
+    $pc = @($manifestData.components) | Where-Object { $_.PSObject.Properties['app'] -and $_.app -eq 'photocraft' } | Select-Object -First 1
+    if ($pc) {
+        $pcDir = Join-Path $Root ([string]$pc.dest)
+        $pcExe = Join-Path $pcDir ([string]$pc.marker)
+        $pcVersion = Join-Path $pcDir '.version'
+        if ((Test-Path -LiteralPath $pcExe) -and -not (Test-Path -LiteralPath $pcVersion)) {
+            [IO.File]::WriteAllText($pcVersion, [string]$pc.label, (New-Object Text.UTF8Encoding($false)))
+            Info "PhotoCraft already installed: version recorded ($($pc.label))"
+        }
+    }
 }
-$extra = @"
-# Written by CraftBar's install.ps1: models live outside ComfyUI (they survive its updates).
-craftbar:
-    base_path: $($ModelsDir.Replace('\', '/'))/
-    is_default: true
-    checkpoints: checkpoints/
-    diffusion_models: |
-        diffusion_models/
-        unet/
-    text_encoders: text_encoders/
-    clip: text_encoders/
-    vae: vae/
-    loras: loras/
-    upscale_models: upscale_models/
-    model_patches: model_patches/
-    background_removal: background_removal/
-"@
-$yaml = Join-Path $Comfy 'ComfyUI\extra_model_paths.yaml'
-$modelsFwd = $ModelsDir.Replace('\', '/')
-if ((Test-Path $yaml) -and ((Get-Content -Raw $yaml) -match [regex]::Escape($modelsFwd))) {
-    Info 'extra_model_paths.yaml already points to the models folder'
-} else {
-    if (Test-Path $yaml) { Copy-Item -Force $yaml "$yaml.bak"; Info 'previous extra_model_paths.yaml saved as .bak' }
-    Set-Content -Encoding UTF8 -Path $yaml -Value $extra
-    Info 'extra_model_paths.yaml written'
-}
-$node = Join-Path $Comfy 'ComfyUI\custom_nodes\craftbar_nodes'
-if (-not (Test-Path $node)) {
-    New-Item -ItemType Junction -Path $node -Target (Join-Path $Repo 'comfy_nodes\craftbar_nodes') | Out-Null
-    Info 'custom node linked: craftbar_nodes'
-} else { Info 'custom node already linked' }
 
 # ---------------------------------------------------------------------------------------------------
-Step 'PhotoCraft (portable)'
-if (Test-Path (Join-Path $PhotoCraft 'photocraft.exe')) {
-    Info "already installed in $PhotoCraft"
-} else {
-    $zip = Join-Path $Downloads 'photocraft-windows-x64-portable.zip'
-    Get-Download $PhotoCraftUrl $zip 143135209
-    # tar.exe (Windows 10 1803+) reads zip files; Expand-Archive fails on this one under PowerShell 5.1
-    New-Item -ItemType Directory -Force -Path $PhotoCraft | Out-Null
-    & $Tar -xf $zip -C $PhotoCraft
-    if ($LASTEXITCODE -ne 0 -or -not (Test-Path (Join-Path $PhotoCraft 'photocraft.exe'))) { throw 'Could not extract PhotoCraft.' }
-    Info "installed in $PhotoCraft"
-}
-New-Item -ItemType Directory -Force -Path $Bridge, (Join-Path $Root 'outputs'), (Join-Path $Root 'logs') | Out-Null
+Step 'Installing components'
+$engineArgs = @('-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', $Engine, '-Root', $Root, '-Manifest', $Manifest, '-Lang', 'en')
+# Code and environment: this repository is the code, and its environment is made below.
+$skip = @('craftbar', 'env')
+if ($SkipViTMatte) { $skip += 'vitmatte' }
+$engineArgs += @('-Skip', ($skip -join ','))
+if ($SkipModels) { $engineArgs += '-NoModels' }
 
-# ---------------------------------------------------------------------------------------------------
-Step 'AI models'
-if ($SkipModels) {
-    Warn 'skipped (-SkipModels)'
-} else {
-    $list = $Models
-    if (-not $SkipViTMatte) { $list += $ViTMatte }
-    $total = 0
-    foreach ($m in $list) { $total += $m.Size }   # Measure-Object cannot read hashtables in PowerShell 5.1
-    $total = $total / 1GB
-    Info ("{0} files, {1:N1} GB in total" -f $list.Count, $total)
-    foreach ($m in $list) { Get-Download $m.Url (Join-Path $ModelsDir $m.Path) $m.Size $m.Sha }
+# 7zr.exe (extracts ComfyUI): next to the engine or on the PATH, else downloaded.
+$sevenFound = $false
+foreach ($d in @((Split-Path -Parent $Engine), (Join-Path (Split-Path -Parent $Engine) 'bin'))) {
+    if (Test-Path (Join-Path $d '7zr.exe')) { $sevenFound = $true }
+}
+if (-not $sevenFound -and (Get-Command 7zr.exe, 7z.exe -ErrorAction SilentlyContinue)) { $sevenFound = $true }
+if (-not $sevenFound -and -not (Test-Path (Join-Path $Comfy 'python_embeded\python.exe'))) {
+    $seven = Join-Path $Root 'downloads\7zr.exe'
+    if (-not (Test-Path $seven)) {
+        New-Item -ItemType Directory -Force -Path (Split-Path -Parent $seven) | Out-Null
+        Info 'downloading 7zr.exe'
+        & $Curl -L --fail --retry 5 --retry-delay 5 -s -o "$seven.part" 'https://www.7-zip.org/a/7zr.exe'
+        if ($LASTEXITCODE -ne 0) { throw 'Could not download 7zr.exe.' }
+        Move-Item -Force "$seven.part" $seven
+    }
+    $engineArgs += @('-SevenZip', $seven)
+}
+
+$progressFile = Join-Path $Root 'logs\install-progress.txt'
+New-Item -ItemType Directory -Force -Path (Split-Path -Parent $progressFile) | Out-Null
+$job = Start-Job -ArgumentList (, $engineArgs) -ScriptBlock {
+    param($a)
+    $powershell = Join-Path $env:SystemRoot 'System32\WindowsPowerShell\v1.0\powershell.exe'
+    & $powershell @a *> $null
+    $LASTEXITCODE
+}
+
+$reported = @{}
+$onLine = $false
+$engineExit = 1
+function Show-Progress($Progress) {
+    foreach ($item in $Progress.Items) {
+        $id, $label, $state = $item
+        if ($reported[$id] -eq $state -or @('done', 'skipped', 'error') -notcontains $state) { continue }
+        $reported[$id] = $state
+        if ($script:onLine) { Write-Host ("`r" + (' ' * 78) + "`r") -NoNewline; $script:onLine = $false }
+        switch ($state) {
+            'done'    { Write-Host "    $label OK" -ForegroundColor Green }
+            'skipped' { Write-Host "    $label (skipped)" -ForegroundColor DarkGray }
+            'error'   { Write-Host "    $label FAILED" -ForegroundColor Red }
+        }
+    }
+    $v = $Progress.Values
+    if ($v['state'] -eq 'running' -and $v['file']) {
+        $text = "    $($v['file'])"
+        $total = 0.0; [void][double]::TryParse($v['file_total'], [ref]$total)
+        $done = 0.0; [void][double]::TryParse($v['file_done'], [ref]$done)
+        if ($total -gt 0) { $text += (' {0:N0}% ({1} / {2})' -f (100 * $done / $total), (Format-Size $done), (Format-Size $total)) }
+        $speed = 0.0; [void][double]::TryParse($v['speed'], [ref]$speed)
+        if ($speed -gt 0) { $text += ' ' + (Format-Size $speed) + '/s' }
+        Write-Host ("`r" + $text.PadRight(78)) -NoNewline
+        $script:onLine = $true
+    }
+}
+
+try {
+    do {
+        $finished = $job.State -ne 'Running'
+        $p = Read-Progress $progressFile
+        if ($p) { Show-Progress $p }
+        if (-not $finished) { Start-Sleep -Milliseconds 500 }
+    } while (-not $finished)
+    $out = @(Receive-Job $job)
+    if ($out.Count) { $engineExit = [int]$out[-1] }
+} finally {
+    if ($job.State -eq 'Running') {   # Ctrl+C: ask the engine to stop, then wait for it
+        New-Item -ItemType File -Force -Path "$progressFile.cancel" | Out-Null
+        Wait-Job $job -Timeout 60 | Out-Null
+    }
+    Remove-Job $job -Force -ErrorAction SilentlyContinue
+}
+if ($onLine) { Write-Host ("`r" + (' ' * 78) + "`r") -NoNewline }
+
+if ($engineExit -ne 0) {
+    $p = Read-Progress $progressFile
+    $message = if ($p) { $p.Values['message'] } else { '' }
+    switch ($engineExit) {
+        2 { Write-Host "`nCancelled." -ForegroundColor Yellow }
+        3 { Write-Host "`nClose PhotoCraft (save your work first), then run the installer again." -ForegroundColor Yellow }
+        default { Write-Host "`nInstall failed." -ForegroundColor Red }
+    }
+    if ($message) { Write-Host "    $message" }
+    Write-Host "    Log: $(Join-Path $Root 'logs\install.log')"
+    exit $engineExit
 }
 
 # ---------------------------------------------------------------------------------------------------
 Step "The bar's Python environment"
-$uv = Get-Command uv -ErrorAction SilentlyContinue
-if (-not $uv) {
-    Info 'installing uv (Python package manager, astral.sh)...'
-    powershell -NoProfile -ExecutionPolicy Bypass -Command 'irm https://astral.sh/uv/install.ps1 | iex' | Out-Null
-    $env:Path = "$env:USERPROFILE\.local\bin;$env:Path"
-    $uv = Get-Command uv -ErrorAction SilentlyContinue
-    if (-not $uv) { throw 'uv could not be installed; see https://docs.astral.sh/uv/' }
-}
 $py = Join-Path $Repo '.venv\Scripts\python.exe'
-if (-not (Test-Path $py)) { & uv venv --python 3.12 (Join-Path $Repo '.venv') | Out-Null }
-& uv pip install --python $py -r (Join-Path $Repo 'pyproject.toml')
-if ($LASTEXITCODE -ne 0) { throw 'Could not install the Python packages.' }
+if (Test-Path $py) {
+    Info "already there: $py"
+} else {
+    $uv = Get-Command uv -ErrorAction SilentlyContinue
+    if (-not $uv) {
+        $local = Join-Path $PSScriptRoot 'installer\bin\uv.exe'
+        if (Test-Path $local) { $env:Path = "$(Split-Path -Parent $local);$env:Path" }
+        else {
+            Info 'installing uv (Python package manager, astral.sh)...'
+            powershell -NoProfile -ExecutionPolicy Bypass -Command 'irm https://astral.sh/uv/install.ps1 | iex' | Out-Null
+            $env:Path = "$env:USERPROFILE\.local\bin;$env:Path"
+        }
+        $uv = Get-Command uv -ErrorAction SilentlyContinue
+        if (-not $uv) { throw 'uv could not be installed; see https://docs.astral.sh/uv/' }
+    }
+    & uv venv --python 3.12 (Join-Path $Repo '.venv') | Out-Null
+    & uv pip install --python $py -r (Join-Path $Repo 'pyproject.toml')
+    if ($LASTEXITCODE -ne 0) { throw 'Could not install the Python packages.' }
+}
 
-# ---------------------------------------------------------------------------------------------------
 Step 'Configuration and launcher'
+$node = Join-Path $Comfy 'ComfyUI\custom_nodes\craftbar_nodes'
+$nodeTarget = Join-Path $Repo 'comfy_nodes\craftbar_nodes'
+if ((Test-Path $nodeTarget) -and (Test-Path (Split-Path -Parent $node)) -and -not (Test-Path $node)) {
+    New-Item -ItemType Junction -Path $node -Target $nodeTarget | Out-Null
+    Info 'custom node linked: craftbar_nodes'
+}
 $defaultRoot = [IO.Path]::GetFullPath((Split-Path -Parent $Repo))
 $config = Join-Path $Repo 'config.toml'
 if ($Root -ne $defaultRoot) {

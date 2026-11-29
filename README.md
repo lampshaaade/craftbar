@@ -88,6 +88,11 @@ from the window, zoom and view centre, and recovers the second by committing the
 
 ## Development
 
+`install.ps1` is the console front-end of the install engine `installer\engine.ps1` (the same engine as the
+CraftBar-Setup wizard): it runs it with `installer\components.json`, the code step skipped because it runs from a
+clone, and prints one line per finished item. The engine's tests (`tests	est_engine*.py`) also cover it
+(`-Manifest` and `-Repo` are hidden test parameters).
+
 ```powershell
 uv pip install --python .venv\Scripts\python.exe pytest pyflakes
 .venv\Scripts\python -m pytest            # unit tests, no PhotoCraft or ComfyUI needed
