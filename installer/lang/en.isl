@@ -15,6 +15,7 @@ LicLabel=Read these licences before using CraftBar, especially for commercial us
 LicText=CraftBar (this bar): MIT licence.%n%nComponents downloaded during the installation:%n%n• PhotoCraft: MIT or Apache-2.0%n  https://github.com/storytold/photocraft%n• ComfyUI: GPL-3.0%n  https://github.com/Comfy-Org/ComfyUI%n• Qwen-Image 2.1 (Comfy-Org repackage): qwen-research, which notably restricts commercial use%n  https://huggingface.co/Qwen/Qwen-Image-2.1/blob/main/LICENSE%n• SAM 3.1: SAM licence (Meta)%n  https://huggingface.co/Comfy-Org/sam3.1%n• BiRefNet HR-matting: MIT%n  https://huggingface.co/ZhengPeng7/BiRefNet_HR-matting%n• LaMa (big-lama): Apache-2.0%n  https://github.com/advimman/lama%n• ViTMatte: Apache-2.0%n  https://huggingface.co/hustvl/vitmatte-base-composition-1k
 LicAccept=I have read and accept the licences of these components
 FreeSpace=Free space: %2 GB on %1 (about 30 GB needed).
+DirSubfolder=This folder already holds other files: CraftBar will be installed in %1.
 NotEnoughSpace=Only %1 GB free on %2. CraftBar needs about 30 GB: choose another folder or free some space.
 LowSpaceUpdate=Only %1 GB free on %2. An installation already exists in this folder: only the missing components will be downloaded. Continue?
 ProgTitle=Downloading and installing the components

@@ -214,3 +214,37 @@ def test_bootstrap_honours_a_cancel_request_made_before_the_engine_starts(tmp_pa
     assert info is None
     assert progress(root)["state"] == "cancelled"
     assert not cancel.exists()
+
+
+def created(setup_dir):
+    path = setup_dir / "created.txt"
+    return path.read_text(encoding="utf-8").split() if path.exists() else []
+
+
+def test_bootstrap_records_only_the_folders_it_created(tmp_path, setup_dir):
+    # the uninstaller deletes only what created.txt lists: a folder that was there before must not be in it
+    root = tmp_path / "D"
+    (root / "ComfyUI").mkdir(parents=True)
+    (root / "ComfyUI" / "mine.txt").write_text("user data")
+    (root / "outputs").mkdir()
+    body = WRITE_DONE + '[void][IO.Directory]::CreateDirectory((Join-Path $Root "CraftBar"))\n'
+    (setup_dir / "engine.ps1").write_bytes(stub_engine("bundled", body=body))
+    base, stop = serve({"components.json": manifest_bytes()})
+    try:
+        proc, _ = run_bootstrap(setup_dir, root, base)
+        assert proc.returncode == 0, proc.stderr
+        assert sorted(created(setup_dir)) == ["CraftBar", "downloads", "logs"]
+        # a later run (update) adds nothing twice and still not the user's folders
+        (root / "models").mkdir()
+        proc, _ = run_bootstrap(setup_dir, root, base)
+    finally:
+        stop()
+    assert proc.returncode == 0, proc.stderr
+    assert sorted(created(setup_dir)) == ["CraftBar", "downloads", "logs"]
+
+
+def test_bootstrap_records_its_folders_even_when_it_fails(tmp_path, setup_dir):
+    root = tmp_path / "D"
+    proc, _ = run_bootstrap(setup_dir, root, closed_port_url())
+    assert proc.returncode == 1
+    assert sorted(created(setup_dir)) == ["downloads", "logs"]

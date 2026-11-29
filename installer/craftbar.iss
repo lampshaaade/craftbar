@@ -34,7 +34,6 @@ DisableProgramGroupPage=yes
 DisableWelcomePage=no
 DisableDirPage=no
 DisableReadyPage=yes
-DirExistsWarning=no
 CloseApplications=no
 ; RedirectionGuard is inherited by the engine and makes uv fail (os error 448) on the junctions it
 ; creates under .uv; this per-user installer only writes in the folder the user chose.
@@ -281,9 +280,37 @@ begin
   end;
 end;
 
+{ A CraftBar installation (complete, or interrupted before the code arrived) }
 function InstallExistsIn(const Dir: String): Boolean;
 begin
-  Result := FileExists(AddBackslash(Dir) + 'CraftBar\pyproject.toml');
+  Result := FileExists(AddBackslash(Dir) + 'CraftBar\pyproject.toml') or
+            FileExists(AddBackslash(Dir) + 'setup\engine.ps1');
+end;
+
+function IsEmptyDir(const Dir: String): Boolean;
+var
+  F: TFindRec;
+begin
+  Result := True;
+  if FindFirst(AddBackslash(Dir) + '*', F) then
+  try
+    repeat
+      if (F.Name <> '.') and (F.Name <> '..') then
+      begin
+        Result := False;
+        Break;
+      end;
+    until not FindNext(F);
+  finally
+    FindClose(F);
+  end;
+end;
+
+{ An existing folder with other things in it (not a CraftBar installation): CraftBar goes into a
+  CraftBar subfolder, so that its uninstaller can never touch what was there. }
+function NeedsSubfolder(const Dir: String): Boolean;
+begin
+  Result := DirExists(Dir) and not IsEmptyDir(Dir) and not InstallExistsIn(Dir);
 end;
 
 procedure UpdateDirFree;
@@ -297,6 +324,9 @@ begin
     DirFreeLabel.Caption := FmtMessage(CustomMessage('FreeSpace'), [ExtractFileDrive(Dir), FormatGB(Free)])
   else
     DirFreeLabel.Caption := '';
+  if NeedsSubfolder(Dir) then
+    DirFreeLabel.Caption := DirFreeLabel.Caption + #13#10 +
+      FmtMessage(CustomMessage('DirSubfolder'), [AddBackslash(Dir) + 'CraftBar']);
   if (Free >= 0) and (Free < Int64(MinFreeGB) * GB) then
     DirFreeLabel.Font.Color := $0000C0
   else
@@ -930,7 +960,21 @@ begin
   if (CurPageID = LicPage.ID) and not WizardSilent then
     Result := LicCheck.Checked
   else if CurPageID = wpSelectDir then
-    Result := CheckDirSpace
+  begin
+    if NeedsSubfolder(WizardDirValue) then
+    begin
+      Log('folder ' + WizardDirValue + ' is not empty: installing into its CraftBar subfolder');
+      WizardForm.DirEdit.Text := AddBackslash(WizardDirValue) + 'CraftBar';
+      if not WizardSilent then
+      begin
+        { stay on the page: the user sees the folder actually used }
+        UpdateDirFree;
+        Result := False;
+        Exit;
+      end;
+    end;
+    Result := CheckDirSpace;
+  end
   else if (CurPageID = ProgPage.ID) and not WizardSilent and (EngineState <> 'done') then
     Result := MsgBox(CustomMessage('LeaveUnfinished'), mbConfirmation, MB_YESNO or MB_DEFBUTTON2) = IDYES;
 end;
@@ -1024,6 +1068,28 @@ begin
       Log('could not delete ' + Path);
 end;
 
+{ The top-level folders this installation created (bootstrap.ps1 records them in setup\created.txt;
+  a folder that was there before is never listed). Only those are deleted. }
+function WasCreated(const Name: String): Boolean;
+var
+  Lines: TArrayOfString;
+  I: Integer;
+begin
+  Result := False;
+  if LoadStringsFromFile(ExpandConstant('{app}\setup\created.txt'), Lines) then
+    for I := 0 to GetArrayLength(Lines) - 1 do
+      if CompareText(Trim(Lines[I]), Name) = 0 then
+        Result := True;
+end;
+
+procedure DeleteCreatedDir(const Name: String);
+begin
+  if WasCreated(Name) then
+    DeleteDir(Name)
+  else if DirExists(ExpandConstant('{app}\') + Name) then
+    Log('kept ' + Name + ': not created by this installation');
+end;
+
 procedure CurUninstallStepChanged(CurUninstallStep: TUninstallStep);
 var
   DeleteModels, DeleteOutputs: Boolean;
@@ -1032,20 +1098,25 @@ begin
   begin
     DeleteModels := False;
     DeleteOutputs := False;
-    if DirExists(ExpandConstant('{app}\models')) then
-      DeleteModels := Ask(CustomMessage('UninstModels'), mbConfirmation, MB_YESNO, IDYES) = IDYES;
-    if DirExists(ExpandConstant('{app}\outputs')) then
+    { models: asked only if this installation downloaded them; kept when nobody can answer }
+    if WasCreated('models') and DirExists(ExpandConstant('{app}\models')) then
+    begin
+      if UninstallSilent then
+        Log('(silent) models kept')
+      else
+        DeleteModels := MsgBox(CustomMessage('UninstModels'), mbConfirmation, MB_YESNO) = IDYES;
+    end;
+    if WasCreated('outputs') and DirExists(ExpandConstant('{app}\outputs')) then
       DeleteOutputs := Ask(CustomMessage('UninstOutputs'), mbConfirmation,
-                                          MB_YESNO or MB_DEFBUTTON2, IDNO) = IDYES;
+                           MB_YESNO or MB_DEFBUTTON2, IDNO) = IDYES;
     RunProcessHelper('stop');
-    { the code first: ComfyUI's custom node is a junction to it }
-    DeleteDir('CraftBar');
-    DeleteDir('ComfyUI');
-    DeleteDir('PhotoCraft');
-    DeleteDir('.uv');
-    DeleteDir('downloads');
-    DeleteDir('logs');
-    DeleteDir('photocraft-bridge');
+    DeleteCreatedDir('CraftBar');
+    DeleteCreatedDir('ComfyUI');
+    DeleteCreatedDir('PhotoCraft');
+    DeleteCreatedDir('.uv');
+    DeleteCreatedDir('downloads');
+    DeleteCreatedDir('logs');
+    DeleteCreatedDir('photocraft-bridge');
     DeleteFile(ExpandConstant('{app}\CraftBar-Setup.exe'));
     if DeleteModels then
       DeleteDir('models');

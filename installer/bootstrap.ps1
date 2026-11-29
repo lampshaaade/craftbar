@@ -3,6 +3,8 @@
 # <Root>\downloads, checks that this installer is recent enough for it (min_installer), then runs the
 # engine bundled next to this file with that list. Without a connection it reuses the list of a previous
 # run if there is one; otherwise it reports the error in the progress file.
+# Records in created.txt (next to this file) the top-level folders of <Root> that this installation
+# created, never one that was there before: the uninstaller deletes only those.
 # Exit codes: those of the engine (0 done, 1 error, 2 cancelled, 3 need_close_photocraft).
 param(
     [string]$Root,
@@ -89,7 +91,29 @@ function Read-ProgressState() {
     return ""
 }
 
+# Top-level folders an installation may create under <Root>.
+$script:Before = $null
+$Owned = @("CraftBar", "ComfyUI", "PhotoCraft", "models", "downloads", "logs", "photocraft-bridge", "outputs", ".uv")
+
+# Appends to created.txt the folders that exist now but did not when this run started.
+function Save-Created() {
+    if ($null -eq $script:Before) { return }
+    try {
+        $list = Join-Path $PSScriptRoot "created.txt"
+        $known = @()
+        if ([IO.File]::Exists($list)) { $known = @([IO.File]::ReadAllLines($list) | Where-Object { $_ }) }
+        $new = @($Owned | Where-Object { ($script:Before -notcontains $_) -and ($known -notcontains $_) -and
+                                         [IO.Directory]::Exists((Join-Path $script:RootPath $_)) })
+        if ($new.Count) {
+            [IO.File]::AppendAllText($list, (($new -join "`r`n") + "`r`n"), (New-Object System.Text.UTF8Encoding($false)))
+        }
+    } catch {
+        Write-Log "could not update created.txt: $($_.Exception.Message)"
+    }
+}
+
 function Fail([string]$Message) {
+    Save-Created
     Write-Log "ERROR: $Message"
     Write-ProgressState "error" $Message
     [Console]::Error.WriteLine($Message)
@@ -128,6 +152,9 @@ function Get-Download([string]$Url, [string]$Dest) {
 
 if (-not $Root) { [Console]::Error.WriteLine((Get-Text "no_root")); exit 1 }
 $RootPath = [IO.Path]::GetFullPath($Root)
+$script:RootPath = $RootPath
+# what was already there (an earlier run of this installation has recorded its own folders already)
+$script:Before = @($Owned | Where-Object { [IO.Directory]::Exists((Join-Path $RootPath $_)) })
 $logs = Join-Path $RootPath "logs"
 $downloads = Join-Path $RootPath "downloads"
 [void][IO.Directory]::CreateDirectory($logs)
@@ -173,6 +200,7 @@ if ([IO.File]::Exists($cancelFile)) {
     [IO.File]::Delete($cancelFile)
     Write-Log (Get-Text "cancelled")
     Write-ProgressState "cancelled" (Get-Text "cancelled") ([string]$data.version)
+    Save-Created
     exit 2
 }
 
@@ -193,6 +221,7 @@ $ErrorActionPreference = "Continue"   # the engine's error output must not stop 
 $code = $LASTEXITCODE
 $ErrorActionPreference = "Stop"
 Write-Log "engine exit code $code"
+Save-Created
 
 if ($Final -notcontains (Read-ProgressState)) {
     Fail (Get-Text "crashed" $code $script:LogFile)
