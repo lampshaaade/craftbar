@@ -559,13 +559,17 @@ function Test-MentionsPath([string]$Text, [string]$Path) {
 # The bar and ComfyUI of this installation hold files the code update replaces: stop them first.
 function Stop-AppProcesses() {
     $root = $script:RootPath
-    $comfy = Join-Path $root "ComfyUI"
+    $comfy = (Join-Path $root "ComfyUI").TrimEnd('\')
+    $comfyMain = Join-Path $comfy "ComfyUI\main.py"
     foreach ($p in @(Get-CimInstance Win32_Process)) {
         if ($p.ProcessId -eq $PID) { continue }
         $cmd = [string]$p.CommandLine
         $exe = [string]$p.ExecutablePath
         $bar = ($cmd -match '(?i)craftbar\.(app|launch)\b') -and ((Test-MentionsPath $cmd $root) -or (Test-MentionsPath $exe $root))
-        $isComfy = (Test-MentionsPath $cmd $comfy) -or (Test-MentionsPath $exe $comfy)
+        # ComfyUI: a program under <D>\ComfyUI, or a python running <D>\ComfyUI\ComfyUI\main.py.
+        # Not anything that merely names a file in there (an editor, a viewer, a shell).
+        $isComfy = $exe.StartsWith($comfy + '\', [StringComparison]::OrdinalIgnoreCase) -or
+                   (([string]$p.Name -like "python*.exe") -and (Test-MentionsPath $cmd $comfyMain))
         if (-not ($bar -or $isComfy)) { continue }
         Write-Log "stopping process $($p.ProcessId): $cmd"
         try {

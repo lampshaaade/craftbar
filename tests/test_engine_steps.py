@@ -129,12 +129,15 @@ def test_zip_component_with_a_new_version_is_replaced(tmp_path):
         (root / "PhotoCraft").mkdir(parents=True)
         (root / "PhotoCraft" / "photocraft.exe").write_bytes(b"old exe")
         (root / "PhotoCraft" / ".version").write_text("PhotoCraft 0.23.0", encoding="utf-8")
+        (root / "PhotoCraft" / "PhotoCraftData").mkdir()
+        (root / "PhotoCraft" / "PhotoCraftData" / "keep.txt").write_text("user data", encoding="utf-8")
         manifest = write_manifest(tmp_path, [photocraft_component(f"{base}/pc.zip", archive)])
         code, progress, _ = run_engine(root, manifest)
     finally:
         stop()
     assert code == 0, progress
     assert (root / "PhotoCraft" / "photocraft.exe").read_bytes() == b"new exe"
+    assert (root / "PhotoCraft" / "PhotoCraftData" / "keep.txt").read_text(encoding="utf-8") == "user data"
 
 
 def test_paths_with_spaces_and_accents(tmp_path):
@@ -175,6 +178,51 @@ def test_running_bar_is_stopped_before_the_code_is_replaced(tmp_path):
         stop()
         if bar.poll() is None:
             bar.kill()
+
+
+def _copy_ping(dest: Path) -> Path:
+    dest.parent.mkdir(parents=True, exist_ok=True)
+    shutil.copy(Path(os.environ["SystemRoot"]) / "System32" / "PING.EXE", dest)
+    return dest
+
+
+def test_only_this_installations_bar_and_comfyui_are_stopped(tmp_path):
+    code_zip = make_zip({"new.py": b"ok\n"})
+    base, stop = serve({"craftbar-0.1.0.zip": code_zip})
+    root = tmp_path / "D"
+    python = getattr(sys, "_base_executable", sys.executable)
+    sleep = "import time; time.sleep(60)"
+    comfy = root / "ComfyUI"
+    started = {
+        # stopped: ComfyUI of this root (python running its main.py, and an exe under it)
+        "comfy_main": ([python, "-c", sleep, str(comfy / "ComfyUI" / "main.py")], True),
+        "comfy_exe": ([str(_copy_ping(comfy / "python_embeded" / "helper.exe")), "-n", "60", "127.0.0.1"], True),
+        # kept: the bar of another root
+        "other_bar": ([python, "-c", sleep, "craftbar.app", str(tmp_path / "Other")], False),
+        # kept: an exe in a sibling folder with a similar name
+        "sibling": ([str(_copy_ping(tmp_path / "D2" / "ComfyUI" / "helper.exe")), "-n", "60", "127.0.0.1"], False),
+        # kept: a program that merely has a ComfyUI file open (an editor, a viewer...)
+        "editor": ([python, "-c", sleep, str(comfy / "ComfyUI" / "extra_model_paths.yaml")], False),
+    }
+    procs = {}
+    try:
+        for name, (cmd, _) in started.items():
+            procs[name] = subprocess.Popen(cmd, stdout=subprocess.DEVNULL)
+        time.sleep(0.5)
+        manifest = write_manifest(tmp_path, [code_component(f"{base}/craftbar-0.1.0.zip")])
+        code, progress, _ = run_engine(root, manifest, "-NoModels", "-Skip", "env")
+        assert code == 0, progress
+        for name, (_, killed) in started.items():
+            if killed:
+                assert _wait_gone(procs[name], 5), name
+            else:
+                assert procs[name].poll() is None, name
+    finally:
+        stop()
+        for p in procs.values():
+            if p.poll() is None:
+                p.kill()
+            p.wait()
 
 
 def test_photocraft_open_asks_to_close(tmp_path):
@@ -269,6 +317,29 @@ def test_7z_component_is_extracted_into_place(tmp_path):
     assert (root / "ComfyUI" / "README.txt").exists()
     assert not list((root / "downloads").iterdir())
     assert [(i[0], i[2]) for i in items] == [("comfyui", "done"), ("comfyui-config", "skipped")]
+
+
+@needs_7zr
+def test_7z_into_an_existing_dest_keeps_user_files(tmp_path):
+    archive = make_7z(tmp_path, "ComfyUI_windows_portable",
+                      {"python_embeded/python.exe": b"py", "ComfyUI/main.py": b"main"})
+    base, stop = serve({"comfy.7z": archive})
+    try:
+        root = tmp_path / "D"
+        inner = root / "ComfyUI" / "ComfyUI"
+        (inner / "custom_nodes" / "x").mkdir(parents=True)
+        (inner / "custom_nodes" / "x" / "keep.py").write_text("keep", encoding="utf-8")
+        (inner / "user").mkdir()
+        (inner / "user" / "keep.json").write_text("{}", encoding="utf-8")
+        manifest = write_manifest(tmp_path, [comfy_component(f"{base}/comfy.7z", archive)])
+        code, progress, _ = run_engine(root, manifest, "-SevenZip", SEVEN_ZIP, "-Skip", "comfyui-config")
+    finally:
+        stop()
+    assert code == 0, progress
+    assert (root / "ComfyUI" / "python_embeded" / "python.exe").read_bytes() == b"py"
+    assert (inner / "main.py").read_bytes() == b"main"
+    assert (inner / "custom_nodes" / "x" / "keep.py").read_text(encoding="utf-8") == "keep"
+    assert (inner / "user" / "keep.json").read_text(encoding="utf-8") == "{}"
 
 
 def test_7z_component_without_7zr_gives_a_clear_message(tmp_path):
