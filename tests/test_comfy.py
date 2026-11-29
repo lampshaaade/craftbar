@@ -112,11 +112,18 @@ def test_run_reports_when_the_work_actually_starts(monkeypatch):
 
 
 def test_make_room_unloads_models_only_when_vram_is_short(monkeypatch):
+    import assistant.comfy as cm
     stats = {"devices": [{"vram_free": 1.5e9, "vram_total": 10e9}]}
     c, calls = _scripted(monkeypatch, [], history=stats)
+    posted = []
+
+    class Empty:                      # the real /free answers with an empty body
+        def read(self):
+            return b""
+    monkeypatch.setattr(cm.urllib.request, "urlopen", lambda req, timeout=0: (posted.append(req.full_url), Empty())[1])
     c.make_room(4)
-    assert ("/free", {"unload_models": True, "free_memory": True}) in calls
+    assert posted and posted[0].endswith("/free")
     stats["devices"][0]["vram_free"] = 6e9
-    calls.clear()
+    posted.clear()
     c.make_room(4)
-    assert not any(p == "/free" for p, _ in calls)
+    assert not posted

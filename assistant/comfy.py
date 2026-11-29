@@ -102,7 +102,12 @@ class ComfyClient:
         except (ComfyError, ComfyUnavailable, KeyError, IndexError, TypeError):
             return
         if dev.get("vram_free", 0) < gb * 1e9:
-            self._json("/free", {"unload_models": True, "free_memory": True})
+            req = urllib.request.Request(self.url + "/free", headers={"Content-Type": "application/json"},
+                                         data=json.dumps({"unload_models": True, "free_memory": True}).encode())
+            try:   # answers with an empty body; a failure here must never stop the action itself
+                urllib.request.urlopen(req, timeout=30).read()
+            except (urllib.error.URLError, OSError):
+                pass
 
     def run(self, prompt: dict, on_progress: Callable[[float], None] | None = None) -> list[Image.Image]:
         try:
