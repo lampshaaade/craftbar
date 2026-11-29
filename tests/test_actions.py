@@ -734,3 +734,49 @@ def test_remove_object_reports_numbered_steps():
     assert order == sorted(order)                                    # never goes backwards
     fr = [f for f, lab in labels if lab.startswith("Étape")]
     assert fr == sorted(fr) and fr[0] == 0.0                         # the bar fills step by step
+
+
+class PlateComfy(FakeComfy):
+    """Qwen keeps the subject in its core (as the real fill does: the core is not regenerated); the
+    background-only pass paints its mask in plain green."""
+
+    def __init__(self):
+        super().__init__()
+        self.ups = {}
+        self.upload = lambda img, name: self.ups.setdefault(name, img) and name
+
+    def run(self, prompt, on_progress=None):
+        self.prompts.append(prompt)
+        kinds = {n["class_type"] for n in prompt.values()}
+        loads = [n["inputs"]["image"] for n in prompt.values() if n["class_type"] == "LoadImage"]
+        if "BarreIA_LamaInpaint" in kinds:
+            img = self.ups[loads[0]].convert("RGB").copy()
+            mask = next(self.ups[n["inputs"]["image"]] for n in prompt.values()
+                        if n["class_type"] in ("LoadImageMask",) or (n["class_type"] == "LoadImage" and n["inputs"]["image"] != loads[0]))
+            img.paste((20, 200, 20), mask=mask.convert("L"))
+            return [img]
+        src = next(self.ups[x] for x in loads if "_img_" in x).convert("RGB").copy()
+        text = " ".join(str(v) for n in prompt.values() for v in n["inputs"].values() if isinstance(v, str))
+        if "no people" in text:                                    # the plate pass fills its mask
+            mask = next(self.ups[x] for x in loads + [n["inputs"]["image"] for n in prompt.values()
+                        if n["class_type"] == "LoadImageMask"] if "_mask_" in x)
+            src.paste((20, 200, 20), mask=mask.convert("L").resize(src.size))
+        return [src]                                               # the subject stays in the core
+
+
+def test_generated_background_layer_holds_only_the_background():
+    """The new layer is a clean plate: where the subject was, background continues (the subject's
+    own layer stays above it)."""
+    pc = SubjectPC()
+    placed_imgs = []
+    orig = pc.place_layer
+
+    def place(doc, image, xy, name, mask=None, above_layer=None):
+        placed_imgs.append(image)
+        return orig(doc, image, xy, name, mask, above_layer)
+    pc.place_layer = place
+    Actions(pc, PlateComfy()).generate_background("une plage", n=1)
+    plate = placed_imgs[0].convert("RGB")
+    r, g, b = plate.getpixel((110, 55))                            # centre of the subject
+    assert (r, g, b) != (200, 120, 40) and g > r                   # background continues, not the subject
+    assert plate.getpixel((5, 5)) != (200, 120, 40)

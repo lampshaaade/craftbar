@@ -273,6 +273,33 @@ class Actions:
                              layer_mask, make=rebuild(text), rebuild=rebuild)
         return ActionResult(True, "", self._generate(s, n, progress, "Remplissage"))
 
+    def _clear_subject(self, image: Image.Image, hole: Image.Image, text: str, seed: int,
+                       on_progress=None) -> Image.Image:
+        """`image` with the `hole` (where the subject stood) filled with background by a second Qwen
+        pass that sees the new background around it (LaMa turns a hole this big into grey mush)."""
+        # the model is shown a plain rectangle, not the subject's silhouette: a person-shaped hole makes
+        # it draw a person again whatever the prompt says; only the hole itself is kept afterwards
+        box = hole.getbbox()
+        if box is None:
+            return image.convert("RGB")
+        pad = round(0.04 * max(image.size))
+        x0, y0 = max(0, box[0] - pad), max(0, box[1] - pad)
+        x1, y1 = min(image.width, box[2] + pad), min(image.height, box[3] + pad)
+        rect = Image.new("L", image.size, 0)
+        rect.paste(255, (x0, y0, x1, y1))
+        fill = self._inpaint(image, rect, prompts.plate_prompt)
+        filled = fill(text)(seed, on_progress)
+        # the whole rectangle is kept: inside it the new pass is consistent with itself, and the model
+        # joins it to the scene at the rectangle's edge (a silhouette-shaped paste shows a tone seam);
+        # a soft border inside the rectangle hides the join
+        w, h = image.size
+        f = max(2, round(0.015 * max(w, h)))
+        inner = rect.filter(ImageFilter.MinFilter(2 * f + 1))
+        soft = inner.filter(ImageFilter.GaussianBlur(f / 2))
+        out = image.convert("RGB").copy()
+        out.paste(filled, mask=soft)
+        return out
+
     def generate_background(self, text: str, n: int = 3, progress: Progress = None) -> ActionResult:
         """A new background behind the active, cut-out layer (its transparency or mask defines the subject)."""
         st = self._doc()
@@ -290,7 +317,20 @@ class Actions:
         gen_mask = core.point(lambda v: 255 - v)
         on_grey = Image.new("RGB", subject.size, GREY)
         on_grey.paste(subject.convert("RGB"), mask=alpha)
-        rebuild = self._inpaint(on_grey, gen_mask, prompts.background_prompt)
+        qwen = self._inpaint(on_grey, gen_mask, prompts.background_prompt)
+        # the subject's core is not regenerated (it guides the composition): it is then filled with
+        # background so the layer holds the background alone (a clean plate behind the cut-out)
+        # everything the subject covers, faint hair included (the first pass leaves strands there)
+        hole = alpha.point(lambda v: 255 if v > 5 else 0).filter(ImageFilter.MaxFilter(2 * (2 * e) + 1))
+
+        def rebuild(t):
+            make_bg = qwen(t)
+
+            def make(seed, on_progress=None):
+                half = (lambda base: (lambda f: on_progress(base + f / 2))) if on_progress else (lambda base: None)
+                bg = make_bg(seed, half(0.0))
+                return self._clear_subject(bg, hole, t, seed, half(0.5))
+            return make
         s = VariationSession(self.pc, list(st.layer_ids), (0, 0), f"Arrière-plan : {text.strip()}", None,
                              make=rebuild(text), rebuild=rebuild, behind=st.active_layer)
         return ActionResult(True, "", self._generate(s, n, progress, "Arrière-plan"))

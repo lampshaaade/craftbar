@@ -23,6 +23,14 @@ def generate_prompt(text: str) -> str:
     return text.strip()
 
 
+def plate_prompt(text: str) -> str:
+    """Second pass of a new background: where the subject stood, the background alone continues."""
+    t = text.strip()
+    return (f"Fill the masked area with the background only, continuing this scene seamlessly: {t}. "
+            "Empty scene: no people, no person, no subject, no new objects in the masked area. Match the "
+            "lighting, perspective, colours and grain of the surrounding image.")
+
+
 def background_prompt(text: str) -> str:
     t = text.strip()
     return (f"Replace everything except the subject with this background: {t}. Keep the subject exactly "
