@@ -16,12 +16,14 @@
 - Nothing written to C: when the chosen folder is elsewhere: set `UV_CACHE_DIR=<D>\.uv\cache` and `UV_PYTHON_INSTALL_DIR=<D>\.uv\python` for every uv call; downloads go to `<D>\downloads`.
 - Layout under the chosen folder `<D>`: `CraftBar\` (code + `.venv`), `ComfyUI\`, `PhotoCraft\`, `models\`, `downloads\`, `photocraft-bridge\`, `outputs\`, `logs\`, `.uv\`, `CraftBar-Setup.exe`.
 - Pinned components: ComfyUI 0.46.0 (`ComfyUI_windows_portable_nvidia.7z`, 2085169944 bytes), PhotoCraft 0.23.1 (`photocraft-0.23.1-windows-x64-portable.zip`, 143135209 bytes), models exactly as listed in `install.ps1` today (URLs, sizes, SHA-256).
-- Repository `lampshaaade/craftbar`, public. Stable installer URL: `https://github.com/lampshaaade/craftbar/releases/latest/download/CraftBar-Setup.exe`. Release assets: `CraftBar-Setup.exe`, `craftbar-<version>.zip`, `components.json`, `engine.ps1`.
+- Repository `lampshaaade/craftbar`, public. Stable installer URL: `https://github.com/lampshaaade/craftbar/releases/latest/download/CraftBar-Setup.exe`. Release assets: `CraftBar-Setup.exe`, `craftbar-<version>.zip`, `components.json` (no `engine.ps1`: the installer never downloads a script to run — antivirus revision).
 - Versions `vMAJOR.MINOR.PATCH`; first public release `v0.1.0`; `craftbar.__version__` must equal the tag.
 - Per-user install, no admin (`PrivilegesRequired=lowest`), fixed `AppId`.
 - Wizard in French and English (Windows language); user-facing texts in the bar stay French.
 - Preserve on update: `CraftBar\.venv`, `CraftBar\config.toml`, `photocraft-bridge\craftbar_settings.json`, models, `outputs\`.
 - Never close PhotoCraft without asking the user to save first.
+
+- Antivirus revision (spec, Révision 2026-11-29): the engine is bundled in the installer; nothing executable is downloaded by the installer; every built installer must pass a Windows Defender scan (`MpCmdRun.exe -Scan -ScanType 3 -File <exe>`) before it is published.
 
 ## Review Focus
 

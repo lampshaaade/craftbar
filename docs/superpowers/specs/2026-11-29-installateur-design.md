@@ -185,6 +185,27 @@ Maquette de la page :
 - **Compatibilité installateur / moteur** : le manifeste indique la version minimale de l'installateur ; si
   celui de l'utilisateur est trop ancien, il le dit et donne le lien du nouveau.
 
+
+## Révision 2026-11-29 : alerte antivirus
+
+Windows Defender a classé le premier `CraftBar-Setup.exe` construit en `Trojan:Win32/Bearfoos.A!ml` (heuristique
+d'apprentissage automatique) : installateur non signé, PowerShell lancé caché avec contournement de stratégie, et
+surtout **un script téléchargé puis exécuté** (schéma d'un « téléchargeur » malveillant). Décision de
+l'utilisateur (option 1) :
+
+- **L'installateur ne télécharge plus aucun script à exécuter.** Le moteur (`engine.ps1`) est inclus dans
+  l'installateur ; seules des données sont téléchargées : `components.json` (manifeste de la dernière release), le
+  code de CraftBar (zip), ComfyUI, PhotoCraft, les modèles. `engine.ps1` n'est plus un fichier de release.
+- **Mises à jour** : quand le manifeste de la dernière release demande un installateur plus récent
+  (`min_installer`) — ce qui sera le cas à chaque changement du moteur —, l'installateur le dit et donne le lien.
+  Depuis la barre, « Mise à jour disponible » télécharge le `CraftBar-Setup.exe` de la dernière release dans
+  `<D>\downloads` (avec progression) puis le lance en mode mise à jour ; l'utilisateur n'a toujours rien à
+  télécharger lui-même.
+- **Contrôle avant publication** : chaque installateur construit est analysé par Windows Defender
+  (`MpCmdRun.exe -Scan -ScanType 3 -File …`) ; une détection bloque la publication. Chaque release est aussi soumise
+  à Microsoft comme faux positif (https://www.microsoft.com/wdsi/filesubmission). La signature de code reste une
+  option pour plus tard.
+
 ## Laissé au constructeur
 
 - Le détail de l'interface Pascal Script d'Inno (minuterie de lecture de la progression, mise en page exacte).
