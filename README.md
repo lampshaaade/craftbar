@@ -13,26 +13,41 @@ layer) and offers the matching actions, like Photoshop's contextual task bar.
 
 ## See it in action
 
-**Remove background, then a new background behind the subject** — curls and loose hairs kept, colours of the old
-wall removed from the edges (7 s), then a generated terrace laid out around her (28 s).
+<details open>
+<summary><b>Remove background, then a new background behind the subject</b> (7 s + 28 s)</summary>
+<br>
+Curls and loose hairs kept, colours of the old wall removed from the edges, then a generated terrace laid out
+around her.
+<br><br>
+<img src="docs/images/example-cutout.jpg" alt="Remove background, then generate a background" loading="lazy">
+</details>
 
-![Remove background, then generate a background](docs/images/example-cutout.jpg)
+<details>
+<summary><b>Generative fill</b>: a cup replaced by a plant (29 s)</summary>
+<br>
+A rough selection around the cup, prompt <i>"a small potted succulent"</i>: the new object gets the table's
+perspective, light and shadow.
+<br><br>
+<img src="docs/images/example-fill.jpg" alt="Generative fill" loading="lazy">
+</details>
 
-**Generative fill** — a rough selection around the cup, prompt *"a small potted succulent"*: the new object gets the
-table's perspective, light and shadow (29 s).
+<details>
+<summary><b>Remove object</b>: the cat's bowl erased (15 s)</summary>
+<br>
+A rough selection around the bowl: the bowl is found and erased, the table edge and the wall behind are rebuilt.
+<br><br>
+<img src="docs/images/example-remove.jpg" alt="Remove object" loading="lazy">
+</details>
 
-![Generative fill](docs/images/example-fill.jpg)
+<details>
+<summary><b>Generative expand</b>: a square shot made wide (33 s)</summary>
+<br>
+The <i>16:9</i> preset of the <b>⋯</b> menu extends the canvas on both sides.
+<br><br>
+<img src="docs/images/example-expand.jpg" alt="Generative expand" loading="lazy">
+</details>
 
-**Remove object** — a rough selection around the bowl: the bowl is found and erased, the table edge
-and the wall behind are rebuilt (15 s).
-
-![Remove object](docs/images/example-remove.jpg)
-
-**Generative expand** — the *16:9* preset of the **⋯** menu turns a square shot into a wide one (33 s).
-
-![Generative expand](docs/images/example-expand.jpg)
-
-<sub>All the pictures above were generated with Qwen-Image 2.1 and then edited by CraftBar itself, one variant each,
+<sub>All the pictures in these examples were generated with Qwen-Image 2.1 and then edited by CraftBar itself, one variant each,
 default settings, on an RTX 3080 10 GB; the results are shown as they came out. Some cases still fail: a large
 object on a very textured surface can leave a blurred or grainy patch, and the eraser aims at the centre of the selection, so
 it misses ring-shaped objects (a lifebuoy, a tyre).</sub>
