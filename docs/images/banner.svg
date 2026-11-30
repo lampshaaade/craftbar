@@ -1,0 +1,46 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1280" height="360" viewBox="0 0 1280 360" role="img" aria-label="CraftBar: local AI tools for PhotoCraft">
+  <defs>
+    <linearGradient id="bg" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0" stop-color="#1b1c20"/>
+      <stop offset="1" stop-color="#24262c"/>
+    </linearGradient>
+    <linearGradient id="photo" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0" stop-color="#c9d8e6"/>
+      <stop offset="0.55" stop-color="#8fb0c9"/>
+      <stop offset="0.56" stop-color="#6f8f6a"/>
+      <stop offset="1" stop-color="#4d6a4b"/>
+    </linearGradient>
+    <clipPath id="frame"><rect x="760" y="46" width="440" height="196" rx="10"/></clipPath>
+  </defs>
+  <rect width="1280" height="360" rx="18" fill="url(#bg)"/>
+
+  <!-- wordmark -->
+  <g transform="translate(80 128)">
+    <path d="M24 0 L31 17 L48 24 L31 31 L24 48 L17 31 L0 24 L17 17 Z" fill="#ff9933"/>
+  </g>
+  <text x="146" y="166" font-family="Segoe UI, system-ui, -apple-system, Helvetica, Arial, sans-serif" font-size="58" font-weight="700" fill="#f3f3f4">CraftBar</text>
+  <text x="82" y="222" font-family="Segoe UI, system-ui, -apple-system, Helvetica, Arial, sans-serif" font-size="23" fill="#b4b7bf">Photoshop-style AI tools for PhotoCraft,</text>
+  <text x="82" y="252" font-family="Segoe UI, system-ui, -apple-system, Helvetica, Arial, sans-serif" font-size="23" fill="#b4b7bf">running locally on your GPU.</text>
+  <text x="82" y="300" font-family="Segoe UI, system-ui, -apple-system, Helvetica, Arial, sans-serif" font-size="16" fill="#7f838c" letter-spacing="0.4">ComfyUI · Qwen-Image · BiRefNet · SAM · LaMa — no cloud, no account</text>
+
+  <!-- a photo with a selection -->
+  <g clip-path="url(#frame)">
+    <rect x="760" y="46" width="440" height="196" fill="url(#photo)"/>
+    <path d="M760 158 L850 112 L912 140 L990 96 L1080 146 L1140 122 L1200 150 L1200 160 L760 160 Z" fill="#7d93a6" opacity="0.55"/>
+    <ellipse cx="1060" cy="206" rx="58" ry="12" fill="#3d5640" opacity="0.6"/>
+  </g>
+  <rect x="760" y="46" width="440" height="196" rx="10" fill="none" stroke="#3a3d45" stroke-width="2"/>
+  <rect x="1000" y="150" width="122" height="70" rx="3" fill="#ffffff" fill-opacity="0.10" stroke="#ffffff" stroke-width="2" stroke-dasharray="8 6"/>
+  <path d="M1061 166 L1065 177 L1076 181 L1065 185 L1061 196 L1057 185 L1046 181 L1057 177 Z" fill="#ff9933"/>
+
+  <!-- the contextual bar -->
+  <g font-family="Segoe UI, system-ui, -apple-system, Helvetica, Arial, sans-serif" font-size="16">
+    <rect x="806" y="262" width="348" height="50" rx="25" fill="#2b2b2b" stroke="#41444c" stroke-width="1.5"/>
+    <rect x="814" y="270" width="160" height="34" rx="17" fill="#3a2c1d"/>
+    <path d="M834 278 L837 285 L844 288 L837 291 L834 298 L831 291 L824 288 L831 285 Z" fill="#ff9933"/>
+    <text x="852" y="293" fill="#ffb366">Generative fill</text>
+    <text x="992" y="293" fill="#d8dade">Remove</text>
+    <text x="1068" y="293" fill="#d8dade">Expand</text>
+    <text x="1130" y="292" fill="#8a8e97">⋯</text>
+  </g>
+</svg>

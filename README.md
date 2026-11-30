@@ -1,3 +1,7 @@
+<p align="center">
+  <img src="docs/images/banner.svg" alt="CraftBar: Photoshop-style AI tools for PhotoCraft, running locally on your GPU" width="100%">
+</p>
+
 # CraftBar: a local, Photoshop-style AI bar for PhotoCraft
 
 A contextual task bar that sits on [PhotoCraft](https://github.com/storytold/photocraft) (the open-source,
@@ -6,6 +10,32 @@ no browser, no cloud, no account. It follows what you do in PhotoCraft (selectio
 layer) and offers the matching actions, like Photoshop's contextual task bar.
 
 *En français plus bas.*
+
+## See it in action
+
+**Remove background, then a new background behind the subject** — curls and loose hairs kept, colours of the old
+wall removed from the edges (7 s), then a generated terrace laid out around her (28 s).
+
+![Remove background, then generate a background](docs/images/example-cutout.jpg)
+
+**Generative fill** — a rough selection around the cup, prompt *"a small potted succulent"*: the new object gets the
+table's perspective, light and shadow (29 s).
+
+![Generative fill](docs/images/example-fill.jpg)
+
+**Remove object** — a rough selection around the bucket: it is found and erased, with most of its
+shadow (20 s).
+
+![Remove object](docs/images/example-remove.jpg)
+
+**Generative expand** — the *16:9* preset of the **⋯** menu turns a square shot into a wide one (33 s).
+
+![Generative expand](docs/images/example-expand.jpg)
+
+<sub>All the pictures above were generated with Qwen-Image 2.1 and then edited by CraftBar itself, one variant each,
+default settings, on an RTX 3080 10 GB; the results are shown as they came out. Some cases still fail: a large
+object on a very textured surface can leave a blurred patch, and the eraser aims at the centre of the selection, so
+it misses ring-shaped objects (a lifebuoy, a tyre).</sub>
 
 ## What it does
 
@@ -36,6 +66,11 @@ generative layers; selecting the layer again brings its variants back.
 2. Pick the folder (a disk with about 30 GB free): the wizard downloads ComfyUI, PhotoCraft and the models (each
    file checked against its SHA-256), creates the bar's Python environment and a **CraftBar** shortcut (Start menu, and desktop if ticked).
    An interrupted download resumes when you run the installer again.
+
+**Already using ComfyUI Desktop?** The wizard finds it and offers to use it instead of installing a second ComfyUI
+(version 0.46 or newer): CraftBar only adds its nodes, starts that ComfyUI hidden when you use the bar, and switches
+to Desktop's own server when you open the app. The models go to Desktop's model folder, and those you already have
+are not downloaded again.
 
 **Windows warnings.** The installer is not code-signed yet, so Windows SmartScreen may show "Windows protected your
 PC": click **More info**, then **Run anyway**. Some antivirus programs may also flag a new, unsigned installer; this
@@ -156,13 +191,16 @@ The test image `tests/fixtures/cat.png` was generated with Qwen-Image 2.1.
 
 **CraftBar** est une barre contextuelle façon Photoshop pour PhotoCraft, qui fait tourner l'IA générative **en
 local** via ComfyUI : remplissage génératif, suppression d'objet, extension de la toile, détourage, nouvel
-arrière-plan, harmonisation des couleurs, génération d'image, avec 1 ou 3 variantes à parcourir.
+arrière-plan, harmonisation des couleurs, génération d'image, avec 1 ou 3 variantes à parcourir. Les exemples
+en images, plus haut, montrent de vrais résultats de la barre (sans retouche).
 
 Installation : télécharger `CraftBar-Setup.exe` (lien ci-dessus) et le lancer ; si Windows SmartScreen avertit,
 cliquer sur « Informations complémentaires » puis « Exécuter quand même » (l'installateur n'est pas encore signé,
 certains antivirus peuvent aussi le signaler à tort). Les mises à jour se font en un clic depuis le menu **⋯**. Il faut
 Windows, une carte NVIDIA de 10 Go de mémoire vidéo ou plus, 32 Go de mémoire vive et environ 30 Go d'espace
-disque. Ensuite, lancer le raccourci **CraftBar** (menu Démarrer ou bureau).
+disque. Ensuite, lancer le raccourci **CraftBar** (menu Démarrer ou bureau). Si ComfyUI Desktop (0.46 ou plus
+récent) est déjà installé, l'installateur propose de s'en servir au lieu d'installer un second ComfyUI : les
+modèles vont dans son dossier de modèles et ceux déjà présents ne sont pas retéléchargés.
 
 Les modèles sont téléchargés depuis leurs sources officielles et restent soumis à leurs propres licences
 (voir le tableau ci-dessus) ; celle de Qwen-Image 2.1 limite notamment l'usage commercial.
