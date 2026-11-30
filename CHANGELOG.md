@@ -1,6 +1,6 @@
 # Notes de version
 
-## 0.2.0 — à paraître
+## 0.2.0 — 30 novembre 2026
 
 ### ComfyUI Desktop
 - **CraftBar se branche sur ComfyUI Desktop déjà installé** au lieu d'installer un second ComfyUI. L'assistant
