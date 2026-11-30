@@ -56,6 +56,7 @@ Source: "bin\uv.exe"; DestDir: "{app}\setup"; Flags: ignoreversion
 Source: "bin\7zr.exe"; DestDir: "{app}\setup"; Flags: ignoreversion
 Source: "engine.ps1"; DestDir: "{app}\setup"; Flags: ignoreversion
 Source: "bootstrap.ps1"; DestDir: "{app}\setup"; Flags: ignoreversion
+Source: "desktop.ps1"; DestDir: "{app}\setup"; Flags: ignoreversion
 Source: "processes.ps1"; DestDir: "{app}\setup"; Flags: ignoreversion
 
 [Tasks]
