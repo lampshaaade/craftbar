@@ -71,3 +71,20 @@ def test_build_fills_the_code_archive(tmp_path):
 
 def test_package_version_is_semver():
     assert re.fullmatch(r"\d+\.\d+\.\d+", craftbar.__version__)
+
+
+def test_requirements_lock_pins_every_dependency_with_hashes():
+    import subprocess
+    import tomllib
+    lock = (ROOT / "requirements.lock").read_text(encoding="utf-8")
+    entries = re.findall(r"^([A-Za-z0-9_.-]+)==([^\s\\]+)((?:\s*\\\s*--hash=sha256:[0-9a-f]{64})+)", lock, re.M)
+    pinned = {name.lower().replace("_", "-") for name, _, _ in entries}
+    requirement_lines = [l for l in lock.splitlines() if l and not l[0].isspace() and not l.startswith("#")]
+    assert len(entries) == len(requirement_lines)          # every requirement: exact version + hashes
+    deps = tomllib.loads((ROOT / "pyproject.toml").read_text(encoding="utf-8"))["project"]["dependencies"]
+    for dep in deps:
+        assert re.match(r"[A-Za-z0-9_.-]+", dep).group(0).lower() in pinned, dep
+    # shipped in the code zip (git archive): not export-ignored
+    out = subprocess.run(["git", "check-attr", "export-ignore", "requirements.lock"], cwd=ROOT,
+                         capture_output=True, text=True).stdout
+    assert "export-ignore: set" not in out

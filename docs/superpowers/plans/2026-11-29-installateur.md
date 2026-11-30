@@ -265,7 +265,7 @@ Exit codes: 0 done, 1 error, 2 cancelled, 3 need_close_photocraft. Defaults: `-P
 - [ ] **Step 1: Write the failing tests** (`tests/test_app.py`): `test_tutorial_opens_once_on_first_launch` (settings in `tmp_path`, `open_tutorial` monkeypatched to count; two ticks with PhotoCraft in front → 1 call; none when PhotoCraft is not in front); `test_tutorial_not_shown_again_once_done` (`tutorial_done` saved → 0 calls); `test_menu_reopens_the_tutorial` (`Api.show_tutorial()` → 1 call even when done).
 - [ ] **Step 2: Run** `pytest tests/test_app.py -v` — Expected: FAIL.
 - [ ] **Step 3: Implement** the window (pywebview `create_window` from the GUI thread, frameless, 560 × 440, dark style shared with `style.css`) and the six pages with the spec's texts and simple inline SVG sketches; keyboard ←/→/Échap; the menu item in `index.html`.
-- [ ] **Step 4: Run** the tests, then restart the bar with `craftbar_settings.json` lacking `tutorial_done` and check by screenshot (each page to `H:\AI\outputs\checks	utorial_<n>.png`) that it opens over PhotoCraft, navigates, closes and does not come back; reopen from the menu.
+- [ ] **Step 4: Run** the tests, then restart the bar with `craftbar_settings.json` lacking `tutorial_done` and check by screenshot (each page to `H:\AI\outputs\checks\tutorial_<n>.png`) that it opens over PhotoCraft, navigates, closes and does not come back; reopen from the menu.
 - [ ] **Step 5: Commit** `git commit -am "Tutoriel au premier lancement, à revoir depuis le menu"` (add new files).
 
 ### Task 8: Publish v0.1.0 and verify from the release

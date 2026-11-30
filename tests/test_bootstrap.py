@@ -19,10 +19,10 @@ pytestmark = pytest.mark.skipif(os.name != "nt", reason="Windows PowerShell 5.1 
 # Records how it was called (and which copy ran) in <Root>\engine-ran.json, then exits with $Code.
 STUB_ENGINE = """\
 param([string]$Root, [string]$Manifest, [string]$ProgressFile, [string]$Skip = "", [switch]$NoModels,
-      [string]$SevenZip, [string]$Uv, [string]$CodeDir, [string]$Lang = "fr")
+      [string]$SevenZip, [string]$Uv, [string]$CodeDir, [string]$Lang = "fr", [int]$OwnerPid = 0)
 $info = [ordered]@{ which = "%(which)s"; root = $Root; manifest = $Manifest; progress = $ProgressFile
                     skip = $Skip; nomodels = [bool]$NoModels; sevenzip = $SevenZip; uv = $Uv; lang = $Lang
-                    script = $PSCommandPath }
+                    script = $PSCommandPath; owner = $OwnerPid }
 [IO.File]::WriteAllText((Join-Path $Root "engine-ran.json"), ($info | ConvertTo-Json))
 %(body)s
 exit %(code)d
@@ -59,7 +59,15 @@ def run_bootstrap(setup_dir, root, base, *args, timeout=60):
     env["CRAFTBAR_RELEASE_BASE"] = base
     cmd = [str(POWERSHELL), "-NoProfile", "-ExecutionPolicy", "Bypass", "-File",
            str(setup_dir / "bootstrap.ps1"), "-Root", str(root), *[str(a) for a in args]]
-    proc = subprocess.run(cmd, env=env, capture_output=True, text=True, errors="replace", timeout=timeout)
+    with subprocess.Popen(cmd, env=env, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True,
+                          errors="replace") as popen:
+        try:
+            stdout, stderr = popen.communicate(timeout=timeout)
+        except subprocess.TimeoutExpired:
+            popen.kill()
+            raise
+    proc = subprocess.CompletedProcess(cmd, popen.returncode, stdout, stderr)
+    proc.pid = popen.pid   # the bootstrap's own PID (the wizard watches it through pid=)
     ran = Path(root) / "engine-ran.json"
     info = json.loads(ran.read_text(encoding="utf-8-sig")) if ran.exists() else None
     return proc, info
@@ -248,3 +256,21 @@ def test_bootstrap_records_its_folders_even_when_it_fails(tmp_path, setup_dir):
     proc, _ = run_bootstrap(setup_dir, root, closed_port_url())
     assert proc.returncode == 1
     assert sorted(created(setup_dir)) == ["downloads", "logs"]
+
+
+def test_bootstrap_writes_its_pid_for_the_wizard_and_passes_it_to_the_engine(tmp_path, setup_dir):
+    # the wizard watches this PID: if the process is gone before a final state, it reports a stopped install
+    root = tmp_path / "D"
+    proc, info = run_bootstrap(setup_dir, root, closed_port_url())
+    assert proc.returncode == 1
+    p = progress(root)
+    assert p["state"] == "error"
+    assert int(p["pid"]) == proc.pid
+
+    base, stop = serve({"components.json": manifest_bytes()})
+    try:
+        proc, info = run_bootstrap(setup_dir, tmp_path / "E", base)
+    finally:
+        stop()
+    assert proc.returncode == 0, proc.stderr
+    assert info["owner"] == proc.pid       # the engine keeps writing the bootstrap's PID

@@ -30,6 +30,7 @@ FinishedIncomplete=Les composants de CraftBar ne sont pas tous installés. Relan
 DoneMsg=Tous les composants sont installés.
 LeaveUnfinished=Les composants ne sont pas tous installés : CraftBar ne pourra pas fonctionner.%n%nQuitter quand même ? (Relancez l'installateur pour reprendre.)
 StartFailed=Impossible de lancer PowerShell : %1
+EngineStopped=Le processus d'installation s'est arrêté de façon inattendue (bloqué par un antivirus, ou fermé ?). Les fichiers déjà téléchargés sont conservés : cliquez sur Réessayer pour reprendre. Détails dans %1.
 TotalLabel=Total
 UnitGB=Go
 UnitMB=Mo

@@ -10,7 +10,8 @@ param(
     [string]$SevenZip,
     [string]$Uv,
     [string]$CodeDir,   # the bar's code folder (default <Root>\CraftBar): venv and ComfyUI node link
-    [ValidateSet("fr", "en")][string]$Lang = "fr"
+    [ValidateSet("fr", "en")][string]$Lang = "fr",
+    [int]$OwnerPid = 0  # the process the wizard watches (bootstrap.ps1): written as pid= in the progress file
 )
 
 $ErrorActionPreference = "Stop"
@@ -143,6 +144,7 @@ function Write-ProgressFile($State) {
                        "all_done", "all_total", "message")) {
         [void]$sb.Append($key).Append("=").Append((& $clean $State[$key])).Append("`r`n")
     }
+    if ($OwnerPid -gt 0) { [void]$sb.Append("pid=").Append($OwnerPid).Append("`r`n") }
     foreach ($item in $State.items) {
         [void]$sb.Append("item=").Append((& $clean $item.id)).Append("|").Append((& $clean $item.label))
         [void]$sb.Append("|").Append($item.state).Append("`r`n")
@@ -621,12 +623,18 @@ function Install-FileComponent($Component) {
 }
 
 # code: the zip mirrored into dest, keeping .venv and config.toml; dest\.version = manifest version.
+# A git checkout at dest (dev clone) is left alone.
 function Install-CodeComponent($Component) {
     $dest = Join-Path $script:RootPath $Component.dest
     $version = [string]$script:State.version
     $versionFile = Join-Path $dest ".version"
     if ($version -and (Read-TextFile $versionFile) -eq $version) {
         Write-Log "code $version present: $dest"
+        return
+    }
+    if ([IO.Directory]::Exists((Join-Path $dest ".git")) -or [IO.File]::Exists((Join-Path $dest ".git"))) {
+        # A developer clone: never mirror a release zip over a git checkout.
+        Write-Log "code mirror skipped: $dest is a git checkout"
         return
     }
     $archive = Save-Archive $Component
@@ -697,6 +705,10 @@ function Install-PythonEnv($Component) {
     $bar = $script:CodeDir
     $pyproject = Join-Path $bar "pyproject.toml"
     if (-not [IO.File]::Exists($pyproject)) { throw (New-EngineError (Get-Text "no_pyproject" $pyproject)) }
+    # The pinned, hashed dependency list; pyproject.toml only for an old checkout without it.
+    $lock = Join-Path $bar "requirements.lock"
+    if ([IO.File]::Exists($lock)) { $requirements = @("-r", $lock, "--require-hashes") }
+    else { Write-Log "no requirements.lock in $bar, installing from pyproject.toml"; $requirements = @("-r", $pyproject) }
     $uvExe = Find-Tool $Uv "uv.exe" @("uv.exe")
     if (-not $uvExe) { throw (New-EngineError (Get-Text "no_uv")) }
     $env:UV_CACHE_DIR = Join-Path $script:RootPath ".uv\cache"
@@ -710,7 +722,7 @@ function Install-PythonEnv($Component) {
         $code = Invoke-Tool $uvExe $venvArgs
         if ($code -ne 0) { throw (New-EngineError (Get-Text "uv_fail" $code $script:LogFile)) }
     }
-    $code = Invoke-Tool $uvExe @("pip", "install", "--python", $python, "-r", $pyproject)
+    $code = Invoke-Tool $uvExe (@("pip", "install", "--python", $python) + $requirements)
     if ($code -ne 0) { throw (New-EngineError (Get-Text "uv_fail" $code $script:LogFile)) }
 }
 

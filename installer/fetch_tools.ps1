@@ -1,6 +1,6 @@
 ﻿# Downloads the two programs bundled in CraftBar-Setup.exe into installer\bin (git-ignored):
 #   uv.exe   from a pinned uv release (zip checked against its SHA-256)
-#   7zr.exe  from 7-zip.org (the standalone 7-Zip extractor)
+#   7zr.exe  from a pinned 7-Zip release on GitHub (the standalone extractor, checked against its SHA-256)
 # Used before building the installer, on the dev machine and in CI (Windows PowerShell 5.1).
 param(
     [string]$Bin = (Join-Path $PSScriptRoot "bin"),
@@ -14,7 +14,8 @@ $ProgressPreference = "SilentlyContinue"
 $UvVersion = "0.11.21"
 $UvUrl = "https://github.com/astral-sh/uv/releases/download/$UvVersion/uv-x86_64-pc-windows-msvc.zip"
 $UvSha256 = "ace861f360c6de2babedc1607d0f454b6b09a820dbc8182dc15af927e4df9589"
-$SevenZipUrl = "https://www.7-zip.org/a/7zr.exe"
+$SevenZipVersion = "26.04"
+$SevenZipUrl = "https://github.com/ip7z/7zip/releases/download/$SevenZipVersion/7zr.exe"
 $SevenZipSha256 = "256feca8e274e5da655e2a284fabafd9f554365eb164862089dacd4e8276d282"
 
 function Get-Sha256([string]$Path) {
@@ -58,7 +59,7 @@ if ($Force -or -not (Test-Path $sevenZip)) {
     $actual = Get-Sha256 "$sevenZip.tmp"
     if ($actual -ne $SevenZipSha256) {
         Remove-Item "$sevenZip.tmp" -Force
-        throw "7zr.exe: wrong SHA-256 ($actual instead of $SevenZipSha256)"
+        throw "7zr.exe $SevenZipVersion : wrong SHA-256 ($actual instead of $SevenZipSha256)"
     }
     Move-Item "$sevenZip.tmp" $sevenZip -Force
 }

@@ -488,3 +488,55 @@ def test_code_dir_is_the_junction_target_and_a_stale_link_is_repaired(tmp_path):
         assert (clone / "comfy_nodes" / "craftbar_nodes").is_dir()
     finally:
         stop()
+
+
+def test_code_step_leaves_a_git_checkout_alone(tmp_path):
+    code_zip = make_zip({"new.py": b"print('new')\n"})
+    base, stop = serve({"craftbar-0.1.0.zip": code_zip})
+    try:
+        root = tmp_path / "D"
+        bar = root / "CraftBar"
+        (bar / ".git").mkdir(parents=True)
+        (bar / "mine.py").write_text("work in progress", encoding="utf-8")
+        manifest = write_manifest(tmp_path, [code_component(f"{base}/craftbar-0.1.0.zip")])
+        code, progress, items = run_engine(root, manifest, "-NoModels", "-Skip", "env")
+        requests = len(stop.log)
+    finally:
+        stop()
+    assert code == 0, progress
+    assert requests == 0                       # nothing downloaded
+    assert (bar / "mine.py").read_text(encoding="utf-8") == "work in progress"
+    assert not (bar / "new.py").exists()
+    assert "code mirror skipped" in (root / "logs" / "install.log").read_text(encoding="utf-8")
+    assert [(i[0], i[2]) for i in items] == [("craftbar", "done"), ("env", "skipped")]
+
+
+def _fake_uv(tmp_path):
+    """A uv stand-in that records its arguments (one call per line)."""
+    record = tmp_path / "uv-args.txt"
+    uv = tmp_path / "fake-uv.cmd"
+    uv.write_text(f'@echo %*>>"{record}"\r\n@exit /b 0\r\n', encoding="ascii")
+    return uv, record
+
+
+@pytest.mark.parametrize("with_lock", [True, False])
+def test_python_environment_installs_from_the_lock_when_present(tmp_path, with_lock):
+    root = tmp_path / "D"
+    bar = root / "CraftBar"
+    (bar / ".venv" / "Scripts").mkdir(parents=True)
+    (bar / ".venv" / "Scripts" / "python.exe").write_bytes(b"")   # existing venv: no "uv venv" call
+    (bar / "pyproject.toml").write_bytes(CODE_FILES["pyproject.toml"])
+    (bar / ".version").write_text("0.1.0", encoding="utf-8")       # code step: already present
+    if with_lock:
+        (bar / "requirements.lock").write_text("# pinned\n", encoding="utf-8")
+    uv, record = _fake_uv(tmp_path)
+    manifest = write_manifest(tmp_path, [code_component("http://127.0.0.1:9/unused.zip")])
+    code, progress, items = run_engine(root, manifest, "-Uv", str(uv))
+    assert code == 0, progress
+    args = record.read_text(encoding="utf-8", errors="replace")
+    assert "pip install" in args
+    if with_lock:
+        assert "requirements.lock" in args and "--require-hashes" in args
+        assert "pyproject.toml" not in args
+    else:
+        assert "pyproject.toml" in args and "--require-hashes" not in args

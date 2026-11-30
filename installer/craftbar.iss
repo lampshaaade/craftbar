@@ -74,6 +74,10 @@ const
   ExitBase = 100;
   LB_SETTOPINDEX = $0197;
   BM_CLICK = $00F5;   { setup exit code = 100 + engine exit code when the components are not all installed }
+  PROCESS_QUERY_LIMITED_INFORMATION = $1000;
+  STILL_ACTIVE = 259;
+  ERROR_ACCESS_DENIED = 5;
+  NoPidTicks = 100;   { 100 ticks of 300 ms = 30 s without a progress file (or its pid=) after the start }
 
 function GetDriveType(lpRootPathName: String): Longword;
   external 'GetDriveTypeW@kernel32.dll stdcall';
@@ -81,6 +85,12 @@ function SetTimer(hWnd, nIDEvent, uElapse, lpTimerFunc: Longword): Longword;
   external 'SetTimer@user32.dll stdcall';
 function KillTimer(hWnd, uIDEvent: Longword): BOOL;
   external 'KillTimer@user32.dll stdcall';
+function OpenProcess(dwDesiredAccess: Longword; bInheritHandle: BOOL; dwProcessId: Longword): THandle;
+  external 'OpenProcess@kernel32.dll stdcall';
+function GetExitCodeProcess(hProcess: THandle; var lpExitCode: Longword): BOOL;
+  external 'GetExitCodeProcess@kernel32.dll stdcall';
+function CloseHandle(hObject: THandle): BOOL;
+  external 'CloseHandle@kernel32.dll stdcall';
 
 var
   LicPage: TWizardPage;
@@ -102,6 +112,8 @@ var
   EngineState, LastText, ProgressPath: String;
   ItemIds: TArrayOfString;
   SilentCode: Integer;
+  OwnerPid: Longword;      { bootstrap.ps1's PID, from the pid= line of the progress file }
+  TicksWithoutPid: Integer;
 
 { ------------------------------------------------------------------ helpers }
 
@@ -411,6 +423,8 @@ begin
   DeleteFile(ProgressPath + '.cancel');
   EngineState := 'running';
   LastText := '';
+  OwnerPid := 0;
+  TicksWithoutPid := 0;
   CancelRequested := False;
   EngineStarted := True;
 end;
@@ -537,6 +551,7 @@ begin
       else if Key = 'speed' then Speed := StrToInt64Def(Value, 0)
       else if Key = 'all_done' then AllDone := StrToInt64Def(Value, 0)
       else if Key = 'all_total' then AllTotal := StrToInt64Def(Value, 0)
+      else if Key = 'pid' then OwnerPid := StrToIntDef(Value, 0)
       else if Key = 'item' then
       begin
         { id|label|state; the label may not contain '|' (the engine keeps ids and states plain) }
@@ -692,9 +707,66 @@ begin
   end;
 end;
 
+{ False only when the process is known to be gone (an access-denied process is still there). }
+function ProcessAlive(Pid: Longword): Boolean;
+var
+  H: THandle;
+  ExitCode: Longword;
+begin
+  Result := True;
+  H := OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, False, Pid);
+  if H = 0 then
+  begin
+    Result := DLLGetLastError = ERROR_ACCESS_DENIED;
+    Exit;
+  end;
+  try
+    if GetExitCodeProcess(H, ExitCode) then
+      Result := ExitCode = STILL_ACTIVE;
+  finally
+    CloseHandle(H);
+  end;
+end;
+
+{ PowerShell blocked or killed (antivirus, task manager): no final state will ever come. }
+procedure ShowEngineStopped;
+begin
+  StopTimer;
+  EngineState := 'error';
+  Log('the install process is gone without a final state (pid ' + IntToStr(OwnerPid) + ')');
+  SetBarsState(npbsError);
+  FileBar.Style := npbstNormal;
+  CancelBtn.Visible := False;
+  RetryBtn.Visible := True;
+  RetryBtn.Enabled := True;
+  WizardForm.NextButton.Enabled := True;
+  ShowStatus(FmtMessage(CustomMessage('EngineStopped'), [ExpandConstant('{app}\logs\install.log')]), True);
+end;
+
+procedure CheckEngineAlive;
+begin
+  if EngineState <> 'running' then
+    Exit;
+  if OwnerPid = 0 then
+  begin
+    TicksWithoutPid := TicksWithoutPid + 1;
+    if TicksWithoutPid >= NoPidTicks then
+      ShowEngineStopped;
+  end
+  else if not ProcessAlive(OwnerPid) then
+  begin
+    { it may have written its final state just before exiting }
+    LastText := '';
+    RefreshProgress;
+    if EngineState = 'running' then
+      ShowEngineStopped;
+  end;
+end;
+
 procedure OnTimer(Arg1, Arg2, Arg3, Arg4: Longword);
 begin
   RefreshProgress;
+  CheckEngineAlive;
 end;
 
 procedure StartEngine;

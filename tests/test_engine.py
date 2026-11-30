@@ -511,3 +511,12 @@ def test_install_ps1_runs_the_env_step_through_the_engine(tmp_path):
     assert (tmp_path / "repo" / ".venv" / "Scripts" / "python.exe").exists()
     assert (tmp_path / "D" / ".uv" / "cache").is_dir()
     assert not (tmp_path / "D" / "CraftBar").exists()
+
+
+def test_engine_writes_the_owner_pid_in_the_progress_file(tmp_path):
+    manifest = write_manifest(tmp_path, [])
+    code, progress, _ = run_engine(tmp_path / "D", manifest, "-OwnerPid", "4242")
+    assert code == 0, progress
+    assert progress["pid"] == "4242"
+    code, progress, _ = run_engine(tmp_path / "E", manifest)
+    assert "pid" not in progress

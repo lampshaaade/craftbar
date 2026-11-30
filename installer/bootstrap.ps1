@@ -68,7 +68,7 @@ function Write-Log([string]$Line) {
 function Write-ProgressState([string]$State, [string]$Message, [string]$Version = "") {
     if (-not $script:ProgressPath) { return }
     $lines = @("state=$State", "version=$Version", "step=", "file=", "file_done=0", "file_total=0", "speed=0",
-               "all_done=0", "all_total=0", ("message=" + ($Message -replace "[\r\n]+", " ")))
+               "all_done=0", "all_total=0", ("message=" + ($Message -replace "[\r\n]+", " ")), "pid=$PID")
     $tmp = "$($script:ProgressPath).tmp"
     for ($try = 0; $try -lt 20; $try++) {
         try {
@@ -207,7 +207,8 @@ if ([IO.File]::Exists($cancelFile)) {
 # The engine bundled with this installer (it finds 7zr.exe and uv.exe next to itself).
 $engine = Join-Path $PSScriptRoot "engine.ps1"
 $arguments = @("-NoProfile", "-ExecutionPolicy", "Bypass", "-File", $engine, "-Root", $RootPath,
-               "-Manifest", $manifestPath, "-ProgressFile", $script:ProgressPath, "-Lang", $Lang)
+               "-Manifest", $manifestPath, "-ProgressFile", $script:ProgressPath, "-Lang", $Lang,
+               "-OwnerPid", $PID)
 if ($Skip) { $arguments += @("-Skip", $Skip) }
 if ($NoModels) { $arguments += "-NoModels" }
 if ($CodeDir) { $arguments += @("-CodeDir", $CodeDir) }

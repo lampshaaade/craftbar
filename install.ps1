@@ -147,8 +147,14 @@ if (-not $sevenFound -and -not (Test-Path (Join-Path $Comfy 'python_embeded\pyth
     if (-not (Test-Path $seven)) {
         New-Item -ItemType Directory -Force -Path (Split-Path -Parent $seven) | Out-Null
         Info 'downloading 7zr.exe'
-        & $Curl -L --fail --retry 5 --retry-delay 5 -s -o "$seven.part" 'https://www.7-zip.org/a/7zr.exe'
+        # Same pinned release and SHA-256 as installer\fetch_tools.ps1 (the 7zr.exe bundled in the wizard).
+        & $Curl -L --fail --retry 5 --retry-delay 5 -s -o "$seven.part" 'https://github.com/ip7z/7zip/releases/download/26.04/7zr.exe'
         if ($LASTEXITCODE -ne 0) { throw 'Could not download 7zr.exe.' }
+        $sevenSha = (Get-FileHash -Algorithm SHA256 -LiteralPath "$seven.part").Hash.ToLowerInvariant()
+        if ($sevenSha -ne '256feca8e274e5da655e2a284fabafd9f554365eb164862089dacd4e8276d282') {
+            Remove-Item -Force "$seven.part"
+            throw "7zr.exe: wrong SHA-256 ($sevenSha)."
+        }
         Move-Item -Force "$seven.part" $seven
     }
     $engineArgs += @('-SevenZip', $seven)

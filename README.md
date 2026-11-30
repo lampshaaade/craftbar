@@ -34,12 +34,14 @@ generative layers; selecting the layer again brings its variants back.
 1. Download **[CraftBar-Setup.exe](https://github.com/lampshaaade/craftbar/releases/latest/download/CraftBar-Setup.exe)**
    and run it. No administrator rights needed; the wizard is in French or English (your Windows language).
 2. Pick the folder (a disk with about 30 GB free): the wizard downloads ComfyUI, PhotoCraft and the models (each
-   file checked against its SHA-256), creates the bar's Python environment and a **PhotoCraft CraftBar** shortcut.
+   file checked against its SHA-256), creates the bar's Python environment and a **CraftBar** shortcut (Start menu, and desktop if ticked).
    An interrupted download resumes when you run the installer again.
 
 **Windows warnings.** The installer is not code-signed yet, so Windows SmartScreen may show "Windows protected your
 PC": click **More info**, then **Run anyway**. Some antivirus programs may also flag a new, unsigned installer; this
-is a false positive (the installer only downloads data files listed in `components.json`, never scripts). You can
+is a false positive: the installer never runs a downloaded script during setup, every component listed in
+`components.json` is checked against its SHA-256, and the bar's Python packages come from PyPI with pinned hashes
+(`requirements.lock`). You can
 [submit it as a false positive](https://www.microsoft.com/wdsi/filesubmission) to Microsoft.
 
 ## Updates
@@ -51,7 +53,7 @@ On first launch, a short tutorial shows the bar's main actions; it can be replay
 
 ## Use
 
-Start **PhotoCraft CraftBar**. It opens PhotoCraft with its control channel, and the bar; ComfyUI starts hidden in the
+Start **CraftBar** (Start menu or desktop shortcut). It opens PhotoCraft with its control channel, and the bar; ComfyUI starts hidden in the
 background (the first generation takes longer while the models load). Make a selection, pick the crop tool or
 select a cut-out layer: the bar shows what can be done there. The **⋯** menu has the canvas-expansion presets,
 the number of variants, the colour harmonization panel and a few settings.
@@ -100,7 +102,7 @@ cd C:\AI\CraftBar
 powershell -ExecutionPolicy Bypass -File .\install.ps1
 ```
 
-Options: `-Root D:\Somewhere` (install elsewhere), `-SkipModels`, `-SkipViTMatte`, `-NoShortcut`, `-Yes`.
+It creates a **PhotoCraft CraftBar** shortcut. Options: `-Root D:\Somewhere` (install elsewhere), `-SkipModels`, `-SkipViTMatte`, `-NoShortcut`, `-Yes`.
 It puts everything next to the repository folder (`C:\AI\ComfyUI`, `C:\AI\PhotoCraft`, `C:\AI\models`...).
 It can be run again at any time.
 
@@ -119,12 +121,16 @@ uv pip install --python .venv\Scripts\python.exe pytest pyflakes
 ### Publishing a version
 
 Bump `__version__` in `craftbar/__init__.py` (and `pyproject.toml`), commit, tag `vX.Y.Z` (the tag message becomes
-the release notes) and push the tag. The `Release` workflow runs the tests, checks the tag equals `__version__`,
-builds the code zip, `components.json` and `CraftBar-Setup.exe` (Inno Setup), scans the installer with Windows
-Defender and publishes the release. Afterwards, submit `CraftBar-Setup.exe` to
+the release notes) and push the tag. The `Release` workflow runs the tests, checks the tag equals `__version__`
+and the `pyproject.toml` version, builds the code zip, `components.json` and `CraftBar-Setup.exe` (Inno Setup
+6.7.1), scans the installer with Windows Defender (any failure stops the release), then a separate job with write
+access publishes the release. Afterwards, submit `CraftBar-Setup.exe` to
 https://www.microsoft.com/wdsi/filesubmission so that SmartScreen and Defender learn it.
 
-Local dry run: `installeretch_tools.ps1`, then `git archive`, `installeruild_manifest.py` and
+When the dependencies in `pyproject.toml` change, regenerate the lock the installer uses:
+`uv pip compile pyproject.toml --generate-hashes --python-version 3.12 --python-platform x86_64-pc-windows-msvc -o requirements.lock`.
+
+Local dry run: `installer\fetch_tools.ps1`, then `git archive`, `installer\build_manifest.py` and
 `ISCC installer\craftbar.iss /DMyVersion=X.Y.Z /Odist`.
 
 ## Licences
@@ -156,7 +162,7 @@ Installation : télécharger `CraftBar-Setup.exe` (lien ci-dessus) et le lancer 
 cliquer sur « Informations complémentaires » puis « Exécuter quand même » (l'installateur n'est pas encore signé,
 certains antivirus peuvent aussi le signaler à tort). Les mises à jour se font en un clic depuis le menu **⋯**. Il faut
 Windows, une carte NVIDIA de 10 Go de mémoire vidéo ou plus, 32 Go de mémoire vive et environ 30 Go d'espace
-disque. Ensuite, lancer le raccourci **PhotoCraft CraftBar** du bureau.
+disque. Ensuite, lancer le raccourci **CraftBar** (menu Démarrer ou bureau).
 
 Les modèles sont téléchargés depuis leurs sources officielles et restent soumis à leurs propres licences
 (voir le tableau ci-dessus) ; celle de Qwen-Image 2.1 limite notamment l'usage commercial.
