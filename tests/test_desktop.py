@@ -62,3 +62,15 @@ def test_version_ok():
     assert desktop.version_ok("0.46.4") and desktop.version_ok("0.46.0") and desktop.version_ok("1.0")
     assert not desktop.version_ok("0.42.1")
     assert desktop.version_ok("")   # unknown: the bar checks the server itself
+
+
+def test_running_server_port_skips_our_own_hidden_server(tmp_path):
+    """The .venv launcher runs a child with the same command line: both are ours when we started the launcher."""
+    inst, cfg = _setup(tmp_path)
+    d = desktop.load_install(inst["id"], cfg)
+    main = "ComfyUI" + chr(92) + "main.py"
+    line = f"{d.python} -s {main} --port 8188"
+    ours = [(100, line, 1), (101, line, 100)]
+    assert desktop.running_server_port(d, ours, exclude={100}) is None
+    assert desktop.running_server_port(d, ours + [(200, f"{d.python} -s {main} --port 8189", 50)],
+                                       exclude={100}) == 8189

@@ -541,3 +541,15 @@ def test_bar_style_has_no_taskbar_button():
     from craftbar.app import WS_EX_APPWINDOW, WS_EX_TOOLWINDOW, without_taskbar_button
     ex = without_taskbar_button(WS_EX_APPWINDOW | 0x100)
     assert ex & WS_EX_TOOLWINDOW and not ex & WS_EX_APPWINDOW and ex & 0x100
+
+
+def test_cancel_on_desktop_server_only_warns():
+    app = App()
+    app.comfy, app.busy, app.cancel_grace = StuckComfy(app), True, 0.2
+    app.comfy.owned = False
+    messages = []
+    app._message = lambda text, error=False: messages.append(text)
+    Api(app).cancel()
+    _wait(lambda: messages)
+    assert app.comfy.calls == ["interrupt"]
+    assert any("Comfy Desktop" in m for m in messages)

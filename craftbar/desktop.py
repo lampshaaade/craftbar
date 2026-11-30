@@ -65,10 +65,15 @@ def server_command(inst: DesktopInstall, port: int, extra_yaml: Path | None = No
     return cmd + ["--port", str(port)], inst.install_path
 
 
-def running_server_port(inst: DesktopInstall, processes: Iterable[tuple[int, str]]) -> int | None:
-    """Port of a ComfyUI server of this install among (pid, command line) pairs; None if none runs."""
+def running_server_port(inst: DesktopInstall, processes: Iterable[tuple], exclude=()) -> int | None:
+    """Port of a ComfyUI server of this install among (pid, command line[, parent pid]) entries; None if none
+    runs. `exclude`: our own hidden server (the .venv launcher's PID; its child has the same command line)."""
     root = str(inst.install_path).lower().rstrip("\\") + "\\"
-    for _, line in processes:
+    skip = set(exclude)
+    for entry in processes:
+        pid, line = entry[0], entry[1]
+        if pid in skip or (len(entry) > 2 and entry[2] in skip):
+            continue
         low = (line or "").lower()
         if root not in low or "main.py" not in low or "--help" in low:
             continue
@@ -89,10 +94,10 @@ def version_ok(version: str, minimum: str = MIN_VERSION) -> bool:
     return a + (0,) * (n - len(a)) >= b + (0,) * (n - len(b))
 
 
-def python_processes() -> list[tuple[int, str]]:
-    """(pid, command line) of the running python*.exe; empty if Windows cannot tell."""
+def python_processes() -> list[tuple[int, str, int]]:
+    """(pid, command line, parent pid) of the running python*.exe; empty if Windows cannot tell."""
     script = ("Get-CimInstance Win32_Process -Filter \"Name like 'python%'\" | "
-              "Select-Object ProcessId, CommandLine | ConvertTo-Json -Compress")
+              "Select-Object ProcessId, CommandLine, ParentProcessId | ConvertTo-Json -Compress")
     try:
         out = subprocess.run(["powershell", "-NoProfile", "-Command", script], capture_output=True, text=True,
                              encoding="utf-8", errors="replace", timeout=20,
@@ -102,4 +107,5 @@ def python_processes() -> list[tuple[int, str]]:
         return []
     if isinstance(data, dict):
         data = [data]
-    return [(int(p.get("ProcessId") or 0), p.get("CommandLine") or "") for p in data if isinstance(p, dict)]
+    return [(int(p.get("ProcessId") or 0), p.get("CommandLine") or "", int(p.get("ParentProcessId") or 0))
+            for p in data if isinstance(p, dict)]
