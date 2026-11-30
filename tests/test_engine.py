@@ -446,7 +446,13 @@ def run_install(tmp_path, manifest, *args, timeout=120):
     cmd = [str(POWERSHELL), "-NoProfile", "-ExecutionPolicy", "Bypass", "-File", str(INSTALL),
            "-Root", str(tmp_path / "D"), "-Repo", str(repo), "-Manifest", str(manifest),
            "-SkipModels", "-NoShortcut", "-Yes", *[str(a) for a in args]]
-    return subprocess.run(cmd, env=_env(), capture_output=True, text=True, errors="replace", timeout=timeout)
+    # A stand-in nvidia-smi: install.ps1 checks for an NVIDIA GPU, which CI runners do not have.
+    fake_bin = tmp_path / "fake_bin"
+    fake_bin.mkdir(exist_ok=True)
+    (fake_bin / "nvidia-smi.cmd").write_text("@echo Test GPU, 24576\n", encoding="ascii")
+    env = _env()
+    env["PATH"] = str(fake_bin) + os.pathsep + env.get("PATH", "")
+    return subprocess.run(cmd, env=env, capture_output=True, text=True, errors="replace", timeout=timeout)
 
 
 def test_install_ps1_is_utf8_bom_with_crlf():
