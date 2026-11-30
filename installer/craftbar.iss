@@ -123,8 +123,8 @@ var
   DeskOk: array of Boolean;
   DeskModels: String;
   DeskRadios: array of TNewRadioButton;
-  SeparateRadio, ModelsDeskRadio, ModelsOwnRadio: TNewRadioButton;
-  PrevDeskId, PrevModelsTo: String;   { /UPDATE: the choice made at installation, from CraftBar\config.toml }
+  SeparateRadio: TNewRadioButton;
+  PrevDeskId: String;   { /UPDATE: the choice made at installation, from CraftBar\config.toml }
 
 { ------------------------------------------------------------------ helpers }
 
@@ -447,7 +447,6 @@ var
   Line: String;
 begin
   PrevDeskId := '';
-  PrevModelsTo := 'desktop';
   if not LoadStringFromFile(AddBackslash(WizardForm.PrevAppDir) + 'CraftBar\config.toml', Raw) then
     Exit;
   Lines := TStringList.Create;
@@ -462,9 +461,7 @@ begin
         P := Pos('"', PrevDeskId);
         if P > 0 then
           PrevDeskId := Copy(PrevDeskId, 1, P - 1);
-      end
-      else if Pos('extra_model_paths = ', Line) = 1 then
-        PrevModelsTo := 'craftbar';
+      end;
     end;
   finally
     Lines.Free;
@@ -487,40 +484,19 @@ begin
       Result := DeskIds[I];
 end;
 
-function ModelsToDesktop: Boolean;
-begin
-  if UpdateMode then
-    Result := PrevModelsTo = 'desktop'
-  else
-    Result := (DeskModels <> '') and (DeskCount > 0) and ModelsDeskRadio.Checked;
-end;
-
-{ Space needed in the install folder: no ComfyUI (2 GB) with Desktop, and no models (about 22 GB) when
-  they go to Desktop's folders. }
+{ Space needed in the install folder: with Desktop, neither ComfyUI (2 GB) nor the models (about 22 GB, they
+  go to Desktop's model folder). }
 function NeededGB: Integer;
 begin
   Result := MinFreeGB;
   if ChosenDesktopId <> '' then
-  begin
-    Result := Result - 2;
-    if ModelsToDesktop then
-      Result := Result - 22;
-  end;
-end;
-
-procedure DeskChoiceClick(Sender: TObject);
-begin
-  ModelsDeskRadio.Enabled := (ChosenDesktopId <> '') and (DeskModels <> '');
-  ModelsOwnRadio.Enabled := ChosenDesktopId <> '';
-  if not ModelsDeskRadio.Enabled then
-    ModelsOwnRadio.Checked := True;
+    Result := Result - 24;
 end;
 
 procedure CreateDesktopPage;
 var
   I, Y: Integer;
   Intro, ModelsLabel: TNewStaticText;
-  Panel: TPanel;
   AnyChecked: Boolean;
 begin
   DeskPage := CreateCustomPage(LicPage.ID, CustomMessage('DeskTitle'), CustomMessage('DeskDesc'));
@@ -550,7 +526,6 @@ begin
       DeskRadios[I].Checked := True;
       AnyChecked := True;
     end;
-    DeskRadios[I].OnClick := @DeskChoiceClick;
     Y := Y + ScaleY(24);
   end;
   SeparateRadio := TNewRadioButton.Create(DeskPage);
@@ -560,35 +535,15 @@ begin
   SeparateRadio.Height := ScaleY(20);
   SeparateRadio.Caption := CustomMessage('DeskSeparate');
   SeparateRadio.Checked := not AnyChecked;
-  SeparateRadio.OnClick := @DeskChoiceClick;
   Y := Y + ScaleY(34);
 
+  { the models go to Desktop's model folder (its own server, when the user opens Desktop, sees only those) }
   ModelsLabel := TNewStaticText.Create(DeskPage);
   ModelsLabel.Parent := DeskPage.Surface;
   ModelsLabel.Top := Y;
   ModelsLabel.Width := DeskPage.SurfaceWidth;
-  ModelsLabel.Caption := CustomMessage('DeskModels');
-  Y := Y + ModelsLabel.Height + ScaleY(6);
-  { a radio group of its own: radios sharing a parent exclude each other }
-  Panel := TPanel.Create(DeskPage);
-  Panel.Parent := DeskPage.Surface;
-  Panel.BevelOuter := bvNone;
-  Panel.Top := Y;
-  Panel.Width := DeskPage.SurfaceWidth;
-  Panel.Height := ScaleY(48);
-  ModelsDeskRadio := TNewRadioButton.Create(DeskPage);
-  ModelsDeskRadio.Parent := Panel;
-  ModelsDeskRadio.Width := Panel.Width;
-  ModelsDeskRadio.Height := ScaleY(20);
-  ModelsDeskRadio.Caption := FmtMessage(CustomMessage('DeskModelsDesktop'), [DeskModels]);
-  ModelsDeskRadio.Checked := True;
-  ModelsOwnRadio := TNewRadioButton.Create(DeskPage);
-  ModelsOwnRadio.Parent := Panel;
-  ModelsOwnRadio.Top := ScaleY(24);
-  ModelsOwnRadio.Width := Panel.Width;
-  ModelsOwnRadio.Height := ScaleY(20);
-  ModelsOwnRadio.Caption := CustomMessage('DeskModelsOwn');
-  DeskChoiceClick(nil);
+  ModelsLabel.WordWrap := True;
+  ModelsLabel.Caption := FmtMessage(CustomMessage('DeskModels'), [DeskModels]);
 end;
 
 { Arguments of the engine for the Desktop choice (nothing for a separate ComfyUI). }
@@ -597,11 +552,7 @@ begin
   Result := '';
   if ChosenDesktopId = '' then
     Exit;
-  Result := ' -ComfyMode desktop -DesktopId ' + QuotePath(ChosenDesktopId) + ' -ModelsTo ';
-  if ModelsToDesktop then
-    Result := Result + 'desktop'
-  else
-    Result := Result + 'craftbar';
+  Result := ' -ComfyMode desktop -DesktopId ' + QuotePath(ChosenDesktopId);
 end;
 
 { Uninstall: what CraftBar added at ComfyUI Desktop's (logs\desktop-files.txt): the nodes link is removed

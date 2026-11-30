@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import io
 import json
+import re
 import os
 import subprocess
 import threading
@@ -53,6 +54,22 @@ def _kill(pid: int) -> None:
 
 class ComfyError(RuntimeError):
     pass
+
+
+def validation_message(text: str) -> str | None:
+    """A prompt ComfyUI refused because a model file is not in its lists: which one, in plain words."""
+    try:
+        body = json.loads(text)
+    except ValueError:
+        return None
+    for node in (body.get("node_errors") or {}).values():
+        for err in node.get("errors", []):
+            if err.get("type") == "value_not_in_list":
+                m = re.search(r"'([^']+)' not in", err.get("details", ""))
+                if m:
+                    return (f"Modèle introuvable dans ComfyUI : {m.group(1)} (relancez l'installation de CraftBar "
+                            "pour le télécharger)")
+    return None
 
 
 class ComfyClient:
@@ -195,7 +212,8 @@ class ComfyClient:
         try:
             return json.load(urllib.request.urlopen(req, timeout=30))
         except urllib.error.HTTPError as e:
-            raise ComfyError(e.read().decode(errors="replace")[:500]) from e
+            text = e.read().decode(errors="replace")
+            raise ComfyError(validation_message(text) or text[:500]) from e
         except (urllib.error.URLError, OSError) as e:
             raise ComfyUnavailable("ComfyUI ne répond pas") from e
 

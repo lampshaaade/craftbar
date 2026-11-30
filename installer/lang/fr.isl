@@ -46,6 +46,4 @@ DeskIntro=ComfyUI Desktop est installé sur ce PC. CraftBar peut s'en servir : i
 DeskUse=Utiliser ComfyUI Desktop : %1 (%2, ComfyUI %3)
 DeskTooOld= : trop ancien, mettez ComfyUI à jour dans Comfy Desktop (0.46 minimum)
 DeskSeparate=Installer un ComfyUI séparé pour CraftBar (environ 2 Go de plus)
-DeskModels=Où ranger les modèles de CraftBar (environ 20 Go, ceux déjà présents ne sont pas retéléchargés) ?
-DeskModelsDesktop=Avec les modèles de ComfyUI Desktop (%1)
-DeskModelsOwn=Dans le dossier de CraftBar (séparés de ComfyUI Desktop, supprimés avec CraftBar)
+DeskModels=Avec ComfyUI Desktop, les modèles de CraftBar (environ 20 Go) vont dans son dossier de modèles (%1), où ils servent aussi à vos workflows ; ceux déjà présents ne sont pas retéléchargés.

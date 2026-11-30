@@ -17,7 +17,6 @@ param(
     [ValidateSet("fr", "en")][string]$Lang = "fr",
     [ValidateSet("portable", "desktop")][string]$ComfyMode = "portable",   # desktop: use ComfyUI Desktop's install
     [string]$DesktopId = "",
-    [ValidateSet("desktop", "craftbar")][string]$ModelsTo = "desktop",
     [string]$DesktopConfig = "",   # Desktop's settings folder (default %APPDATA%\Comfy Desktop)
     [string]$Detect = ""           # wizard: write the ComfyUI Desktop installs found to this file, and stop
 )
@@ -238,7 +237,7 @@ if ($CodeDir) { $arguments += @("-CodeDir", $CodeDir) }
 if ($SevenZip) { $arguments += @("-SevenZip", $SevenZip) }
 if ($Uv) { $arguments += @("-Uv", $Uv) }
 if ($ComfyMode -eq "desktop") {
-    $arguments += @("-ComfyMode", "desktop", "-DesktopId", $DesktopId, "-ModelsTo", $ModelsTo, "-DesktopConfig", $DesktopConfig)
+    $arguments += @("-ComfyMode", "desktop", "-DesktopId", $DesktopId, "-DesktopConfig", $DesktopConfig)
 }
 
 Write-Log "running $engine"

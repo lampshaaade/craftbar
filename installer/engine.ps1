@@ -14,7 +14,6 @@ param(
     [int]$OwnerPid = 0, # the process the wizard watches (bootstrap.ps1): written as pid= in the progress file
     [ValidateSet("portable", "desktop")][string]$ComfyMode = "portable",   # desktop: install on ComfyUI Desktop
     [string]$DesktopId = "",
-    [ValidateSet("desktop", "craftbar")][string]$ModelsTo = "desktop",     # where missing models go
     [string]$DesktopConfig = ""   # Desktop's settings folder (default %APPDATA%\Comfy Desktop)
 )
 
@@ -641,7 +640,7 @@ function Install-FileComponent($Component) {
             Write-BarConfig
         }
         $dest = Join-Path $script:ModelsBase $rel
-        if ($script:ModelsToDesktop) { Add-DesktopFile "model|$dest" }
+        Add-DesktopFile "model|$dest"
     }
     if ($size -gt 0 -and [IO.File]::Exists($dest) -and (New-Object IO.FileInfo($dest)).Length -eq $size) {
         Write-Log "present: $dest"
@@ -859,9 +858,6 @@ function Write-BarConfig() {
     $begin = "# --- installer: comfy ---"
     $end = "# --- end installer: comfy ---"
     $block = @($begin, "[comfy]", 'mode = "desktop"', ('install_id = "' + $script:Desktop.Id + '"'))
-    if (-not $script:ModelsToDesktop) {
-        $block += ('extra_model_paths = "' + (Join-Path $script:CodeDir "extra_model_paths.yaml").Replace('\', '/') + '"')
-    }
     if ($script:ModelNames.Count) {
         $block += "[models]"
         foreach ($k in ($script:ModelNames.Keys | Sort-Object)) { $block += ('"' + $k + '" = "' + $script:ModelNames[$k] + '"') }
@@ -882,15 +878,10 @@ function Write-BarConfig() {
     Write-TextFile $file ($text.TrimStart() + "`r`n") $false
 }
 
-# Pseudo-item "desktop-config": CraftBar's nodes linked into the Desktop install, the bar's settings, and
-# CraftBar's own model folder declared for the hidden ComfyUI when the models go there.
+# Pseudo-item "desktop-config": CraftBar's nodes linked into the Desktop install and the bar's settings.
 function Install-DesktopConfig($Component) {
     $nodes = Join-Path $script:Desktop.InstallPath "ComfyUI\custom_nodes"
     if (Set-NodesJunction $nodes) { Add-DesktopFile ("junction|" + (Join-Path $nodes "craftbar_nodes")) }
-    if (-not $script:ModelsToDesktop) {
-        [void][IO.Directory]::CreateDirectory($script:ModelsBase)
-        Write-TextFile (Join-Path $script:CodeDir "extra_model_paths.yaml") (Get-ExtraModelPaths $script:ModelsBase) $true
-    }
     Write-BarConfig
 }
 
@@ -911,8 +902,8 @@ function Initialize-Desktop($Data) {
     $desktopDirs = @(Get-DesktopModelDirs $config $install)
     $own = Join-Path $script:RootPath "models"
     $script:ModelSearchDirs = @($desktopDirs) + @($own)
-    $script:ModelsToDesktop = ($ModelsTo -eq "desktop") -and $desktopDirs.Count -gt 0
-    $script:ModelsBase = if ($script:ModelsToDesktop) { $desktopDirs[0] } else { $own }
+    # Desktop's own server (when the user opens Desktop) sees only Desktop's model folders: models go there.
+    $script:ModelsBase = if ($desktopDirs.Count) { $desktopDirs[0] } else { Join-Path $install.InstallPath "ComfyUI\models" }
     Write-Log "ComfyUI Desktop: $($install.InstallPath) ($($install.Version)), models to $($script:ModelsBase)"
 }
 

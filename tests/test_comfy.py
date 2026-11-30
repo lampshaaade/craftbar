@@ -2,10 +2,11 @@ import pytest
 from PIL import Image
 
 from craftbar.comfy import ComfyClient, ComfyError, ComfyUnavailable
+from craftbar.config import ComfySettings
 
 
 def test_comfy_unreachable_raises_clear_error():
-    c = ComfyClient(url="http://127.0.0.1:1", autostart=False)
+    c = ComfyClient(url="http://127.0.0.1:1", autostart=False, settings=ComfySettings())
     with pytest.raises(ComfyUnavailable, match="ComfyUI"):
         c.ensure_running(timeout=1)
 
@@ -45,7 +46,7 @@ def test_ensure_running_starts_comfy_only_once(monkeypatch):
     monkeypatch.setattr(cm.subprocess, "Popen", lambda *a, **k: (started.append(1), threading.Timer(0.5, lambda: state.update(up=True)).start()))
     monkeypatch.setattr(cm.os, "makedirs", lambda *a, **k: None)
     monkeypatch.setattr("builtins.open", lambda *a, **k: None)
-    c = ComfyClient()
+    c = ComfyClient(settings=ComfySettings())   # portable, whatever the local config.toml says
     monkeypatch.setattr(c, "alive", lambda: state["up"])
     ts = [threading.Thread(target=c.ensure_running, kwargs={"timeout": 5}) for _ in range(3)]
     [t.start() for t in ts]
@@ -252,3 +253,28 @@ def test_check_compat_messages(tmp_path):
     assert "nœuds de CraftBar" in c.check_compat()
     answers["/object_info/CraftBar_RemoveBackgroundHR"] = {"CraftBar_RemoveBackgroundHR": {}}
     assert c.check_compat() is None
+
+
+def test_missing_model_gives_a_clear_message():
+    """ComfyUI refuses a prompt naming a model it cannot see: say which model, not the raw JSON."""
+    import io
+    import json
+    import urllib.error
+    body = {"error": {"type": "prompt_outputs_failed_validation", "message": "Prompt outputs failed validation"},
+            "node_errors": {"2": {"errors": [{"type": "value_not_in_list", "message": "Value not in list",
+                                              "details": "bg_removal_name: 'birefnet_hr_matting.safetensors' not in []"}],
+                                  "class_type": "LoadBackgroundRemovalModel"}}}
+    raw = json.dumps(body).encode()
+
+    def fail(*a, **kw):
+        raise urllib.error.HTTPError("http://x/prompt", 400, "Bad Request", {}, io.BytesIO(raw))
+    c = ComfyClient(autostart=False)
+    import craftbar.comfy as cm
+    old = cm.urllib.request.urlopen
+    cm.urllib.request.urlopen = fail
+    try:
+        with pytest.raises(ComfyError) as e:
+            c._json("/prompt", {"prompt": {}})
+    finally:
+        cm.urllib.request.urlopen = old
+    assert "birefnet_hr_matting.safetensors" in str(e.value) and "Modèle introuvable" in str(e.value)

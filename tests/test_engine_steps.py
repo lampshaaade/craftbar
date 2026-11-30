@@ -599,9 +599,9 @@ def _desktop_setup(tmp_path, version="v0.46.4", sam=b"sam model " * 500):
             "nodes": Path(inst["installPath"]) / "ComfyUI" / "custom_nodes" / "craftbar_nodes"}
 
 
-def _run_desktop(tmp_path, d, models_to="desktop"):
+def _run_desktop(tmp_path, d):
     return run_engine(tmp_path / "D", d["manifest"], "-Skip", "env", "-ComfyMode", "desktop",
-                      "-DesktopId", d["inst"]["id"], "-ModelsTo", models_to, "-DesktopConfig", str(d["cfg"]))
+                      "-DesktopId", d["inst"]["id"], "-DesktopConfig", str(d["cfg"]))
 
 
 def _sam_requests(d):
@@ -638,31 +638,34 @@ def test_desktop_models_found_are_not_downloaded(tmp_path):
     assert not (tmp_path / "D" / "models" / "checkpoints" / "sam.safetensors").exists()
 
 
-def test_desktop_models_go_to_the_chosen_place(tmp_path):
+def test_desktop_missing_models_go_to_desktops_model_folder(tmp_path):
+    """Desktop's own server (when the user opens Desktop) only sees Desktop's model folders: models go there."""
     d = _desktop_setup(tmp_path)
     try:
-        code, progress, _ = _run_desktop(tmp_path, d, "desktop")
+        code, progress, _ = _run_desktop(tmp_path, d)
     finally:
         d["stop"]()
     assert code == 0, progress
     ours = d["shared"] / "checkpoints" / "sam.safetensors"
     assert ours.read_bytes() == d["sam"]
+    assert not (tmp_path / "D" / "models").exists()
     listed = (tmp_path / "D" / "logs" / "desktop-files.txt").read_text(encoding="utf-8").splitlines()
     assert listed == [f"junction|{d['nodes']}", f"model|{ours}"]
+    assert "extra_model_paths" not in (tmp_path / "D" / "CraftBar" / "config.toml").read_text(encoding="utf-8")
 
-    e = _desktop_setup(tmp_path / "second")
+
+def test_desktop_without_shared_folder_uses_the_install_models(tmp_path):
+    d = _desktop_setup(tmp_path)
+    (d["cfg"] / "settings.json").write_text("{}", encoding="utf-8")
+    for y in (d["cfg"] / "instance-model-paths").iterdir():
+        y.unlink()
     try:
-        code, progress, _ = _run_desktop(tmp_path / "second", e, "craftbar")
+        code, progress, _ = _run_desktop(tmp_path, d)
     finally:
-        e["stop"]()
+        d["stop"]()
     assert code == 0, progress
-    root = tmp_path / "second" / "D"
-    assert (root / "models" / "checkpoints" / "sam.safetensors").read_bytes() == e["sam"]
-    assert not (e["shared"] / "checkpoints" / "sam.safetensors").exists()
-    yaml = (root / "CraftBar" / "extra_model_paths.yaml").read_text(encoding="utf-8")
-    assert str(root / "models").replace("\\", "/") in yaml
-    assert "extra_model_paths = " in (root / "CraftBar" / "config.toml").read_text(encoding="utf-8")
-    assert (root / "logs" / "desktop-files.txt").read_text(encoding="utf-8").splitlines() == [f"junction|{e['nodes']}"]
+    target = Path(d["inst"]["installPath"]) / "ComfyUI" / "models" / "checkpoints" / "sam.safetensors"
+    assert target.read_bytes() == d["sam"]
 
 
 def test_desktop_homonym_goes_to_a_craftbar_subfolder(tmp_path):

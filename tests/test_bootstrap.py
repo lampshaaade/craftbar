@@ -20,12 +20,12 @@ pytestmark = pytest.mark.skipif(os.name != "nt", reason="Windows PowerShell 5.1 
 STUB_ENGINE = """\
 param([string]$Root, [string]$Manifest, [string]$ProgressFile, [string]$Skip = "", [switch]$NoModels,
       [string]$SevenZip, [string]$Uv, [string]$CodeDir, [string]$Lang = "fr", [int]$OwnerPid = 0,
-      [string]$ComfyMode = "portable", [string]$DesktopId = "", [string]$ModelsTo = "desktop",
+      [string]$ComfyMode = "portable", [string]$DesktopId = "",
       [string]$DesktopConfig = "")
 $info = [ordered]@{ which = "%(which)s"; root = $Root; manifest = $Manifest; progress = $ProgressFile
                     skip = $Skip; nomodels = [bool]$NoModels; sevenzip = $SevenZip; uv = $Uv; lang = $Lang
                     script = $PSCommandPath; owner = $OwnerPid; comfy_mode = $ComfyMode; desktop_id = $DesktopId
-                    models_to = $ModelsTo; desktop_config = $DesktopConfig }
+                    desktop_config = $DesktopConfig }
 [IO.File]::WriteAllText((Join-Path $Root "engine-ran.json"), ($info | ConvertTo-Json))
 %(body)s
 exit %(code)d
@@ -315,9 +315,9 @@ def test_desktop_arguments_reach_the_engine(tmp_path, setup_dir):
     base, stop = serve({"components.json": manifest_bytes()})
     try:
         proc, info = run_bootstrap(setup_dir, tmp_path / "D", base, "-ComfyMode", "desktop", "-DesktopId", "inst-1",
-                                   "-ModelsTo", "craftbar", "-DesktopConfig", str(tmp_path / "cfg"))
+                                   "-DesktopConfig", str(tmp_path / "cfg"))
     finally:
         stop()
     assert proc.returncode == 0, proc.stderr
-    assert (info["comfy_mode"], info["desktop_id"], info["models_to"]) == ("desktop", "inst-1", "craftbar")
+    assert (info["comfy_mode"], info["desktop_id"]) == ("desktop", "inst-1")
     assert Path(info["desktop_config"]) == tmp_path / "cfg"
