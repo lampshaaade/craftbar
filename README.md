@@ -23,8 +23,8 @@ table's perspective, light and shadow (29 s).
 
 ![Generative fill](docs/images/example-fill.jpg)
 
-**Remove object** — a rough selection around the bucket: it is found and erased, with most of its
-shadow (20 s).
+**Remove object** — a rough selection around the bowl: the bowl is found and erased, the table edge
+and the wall behind are rebuilt (15 s).
 
 ![Remove object](docs/images/example-remove.jpg)
 
@@ -34,7 +34,7 @@ shadow (20 s).
 
 <sub>All the pictures above were generated with Qwen-Image 2.1 and then edited by CraftBar itself, one variant each,
 default settings, on an RTX 3080 10 GB; the results are shown as they came out. Some cases still fail: a large
-object on a very textured surface can leave a blurred patch, and the eraser aims at the centre of the selection, so
+object on a very textured surface can leave a blurred or grainy patch, and the eraser aims at the centre of the selection, so
 it misses ring-shaped objects (a lifebuoy, a tyre).</sub>
 
 ## What it does
