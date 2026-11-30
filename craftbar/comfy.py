@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import io
 import json
+import re
 import os
 import subprocess
 import threading
@@ -11,12 +12,14 @@ import urllib.error
 import urllib.parse
 import urllib.request
 import uuid
+from pathlib import Path
 from typing import Callable
 
 import websocket
 from PIL import Image
 
-from .config import PATHS
+from . import desktop
+from .config import COMFY, PATHS
 
 COMFY_DIR = str(PATHS.comfy)
 LOG_DIR = str(PATHS.logs)
@@ -53,9 +56,33 @@ class ComfyError(RuntimeError):
     pass
 
 
+def validation_message(text: str) -> str | None:
+    """A prompt ComfyUI refused because a model file is not in its lists: which one, in plain words."""
+    try:
+        body = json.loads(text)
+    except ValueError:
+        return None
+    for node in (body.get("node_errors") or {}).values():
+        for err in node.get("errors", []):
+            if err.get("type") == "value_not_in_list":
+                m = re.search(r"'([^']+)' not in", err.get("details", ""))
+                if m:
+                    return (f"Modèle introuvable dans ComfyUI : {m.group(1)} (relancez l'installation de CraftBar "
+                            "pour le télécharger)")
+    return None
+
+
 class ComfyClient:
-    def __init__(self, url: str = "http://127.0.0.1:8188", autostart: bool = True):
+    def __init__(self, url: str = "http://127.0.0.1:8188", autostart: bool = True, settings=None,
+                 processes=None, popen=subprocess.Popen, desktop_config=None):
         self.url = url.rstrip("/")
+        self._home = self.url            # where the bar's own ComfyUI listens
+        self.settings = settings if settings is not None else COMFY
+        self._processes = processes or desktop.python_processes
+        self._popen = popen
+        self.desktop_config = Path(desktop_config) if desktop_config else desktop.DEFAULT_CONFIG_DIR
+        self.owned = True                # False: the server at self.url is Desktop's, the bar never stops it
+        self._proc = None
         self.autostart = autostart
         self.client_id = uuid.uuid4().hex
         self._start_lock = threading.Lock()  # the startup thread and a first click must not both start it
@@ -76,6 +103,9 @@ class ComfyClient:
     def _ensure_running(self, timeout):
         if self.alive():
             return
+        if self.settings.mode == "desktop":
+            self._ensure_desktop(timeout)
+            return
         if self.autostart:
             os.makedirs(LOG_DIR, exist_ok=True)
             log = open(os.path.join(LOG_DIR, "comfyui.log"), "ab")
@@ -93,7 +123,10 @@ class ComfyClient:
         raise ComfyUnavailable(f"ComfyUI ne répond pas (voir {COMFY_LOG})")
 
     def stop(self, netstat=_netstat, kill=_kill, timeout: float = 15) -> None:
-        """Stop the ComfyUI server on this port, whoever started it (its process tree: nothing else)."""
+        """Stop the ComfyUI server on this port, whoever started it (its process tree: nothing else).
+        Never one the bar does not own (ComfyUI Desktop open by the user)."""
+        if not self.owned:
+            return
         port = urllib.parse.urlsplit(self.url).port or 80
         for pid in listening_pids(netstat(), port):
             kill(pid)
@@ -103,10 +136,75 @@ class ComfyClient:
 
     def restart(self, timeout: float = 180) -> None:
         """Stop then start ComfyUI (a fresh process: cancels a stuck job, reloads the custom nodes)."""
+        if not self.owned:
+            raise ComfyError("ComfyUI Desktop est ouvert : redémarrez-le depuis Comfy Desktop")
         with self._start_lock:
             self.stop()
         self.ensure_running(timeout=timeout)
 
+    # ---- ComfyUI Desktop ------------------------------------------------------
+    def _desktop_install(self):
+        inst = desktop.load_install(self.settings.install_id, self.desktop_config)
+        if inst is None:
+            raise ComfyUnavailable("ComfyUI Desktop introuvable : relancez l'installation de CraftBar "
+                                   "pour choisir un ComfyUI")
+        return inst
+
+    def _own_pids(self) -> set[int]:
+        p = self._proc
+        return {p.pid} if p is not None and p.poll() is None else set()
+
+    def _ensure_desktop(self, timeout):
+        """Desktop already open: use its server, never start a second ComfyUI. Else start its ComfyUI
+        hidden (Desktop's own command line) on the bar's port."""
+        inst = self._desktop_install()
+        port = desktop.running_server_port(inst, self._processes(), exclude=self._own_pids())
+        if port is not None:
+            self.url, self.owned = f"http://127.0.0.1:{port}", False
+        else:
+            self.url, self.owned = self._home, True
+            if self.autostart and not self.alive():
+                cmd, cwd = desktop.server_command(inst, urllib.parse.urlsplit(self._home).port or 8188,
+                                                  self.settings.extra_model_paths, self.desktop_config)
+                os.makedirs(LOG_DIR, exist_ok=True)
+                log = open(os.path.join(LOG_DIR, "comfyui.log"), "ab")
+                self._proc = self._popen(cmd, cwd=cwd, stdout=log, stderr=subprocess.STDOUT,
+                                         creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))
+        t0 = time.time()
+        while time.time() - t0 < timeout:
+            if self.alive():
+                return
+            time.sleep(1)
+        raise ComfyUnavailable(f"ComfyUI ne répond pas (voir {COMFY_LOG})")
+
+    def adopt_desktop_if_open(self) -> bool:
+        """Desktop opened while the bar's hidden ComfyUI runs: stop ours and use Desktop's (two ComfyUI
+        would not fit in VRAM). True when the bar switched."""
+        if self.settings.mode != "desktop" or not self.owned:
+            return False
+        inst = desktop.load_install(self.settings.install_id, self.desktop_config)
+        if inst is None:
+            return False
+        port = desktop.running_server_port(inst, self._processes(), exclude=self._own_pids())
+        if port is None:
+            return False
+        self.stop()
+        self.url, self.owned, self._proc = f"http://127.0.0.1:{port}", False, None
+        return True
+
+    def check_compat(self) -> str | None:
+        """A message when this ComfyUI cannot run the bar (too old, CraftBar's nodes not loaded)."""
+        try:
+            version = self._json("/system_stats").get("system", {}).get("comfyui_version", "")
+            if not desktop.version_ok(version):
+                where = " dans Comfy Desktop" if self.settings.mode == "desktop" else ""
+                return f"ComfyUI {version} est trop ancien pour CraftBar : mettez-le à jour{where} (0.46 minimum)."
+            if not self._json("/object_info/CraftBar_RemoveBackgroundHR"):
+                return "Les nœuds de CraftBar ne sont pas chargés dans ComfyUI : relancez ComfyUI."
+        except (ComfyError, ComfyUnavailable, AttributeError):
+            return None
+        return None
+
     # ---- api ------------------------------------------------------------------
     def _json(self, path, data=None):
         req = urllib.request.Request(self.url + path, data=json.dumps(data).encode() if data is not None else None,
@@ -114,7 +212,8 @@ class ComfyClient:
         try:
             return json.load(urllib.request.urlopen(req, timeout=30))
         except urllib.error.HTTPError as e:
-            raise ComfyError(e.read().decode(errors="replace")[:500]) from e
+            text = e.read().decode(errors="replace")
+            raise ComfyError(validation_message(text) or text[:500]) from e
         except (urllib.error.URLError, OSError) as e:
             raise ComfyUnavailable("ComfyUI ne répond pas") from e
 

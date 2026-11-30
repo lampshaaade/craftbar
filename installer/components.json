@@ -1,6 +1,7 @@
 {
   "version": "0.1.0",
   "min_installer": 1,
+  "min_comfyui": "0.46.0",
   "components": [
     {
       "id": "craftbar",

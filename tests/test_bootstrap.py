@@ -19,10 +19,13 @@ pytestmark = pytest.mark.skipif(os.name != "nt", reason="Windows PowerShell 5.1 
 # Records how it was called (and which copy ran) in <Root>\engine-ran.json, then exits with $Code.
 STUB_ENGINE = """\
 param([string]$Root, [string]$Manifest, [string]$ProgressFile, [string]$Skip = "", [switch]$NoModels,
-      [string]$SevenZip, [string]$Uv, [string]$CodeDir, [string]$Lang = "fr", [int]$OwnerPid = 0)
+      [string]$SevenZip, [string]$Uv, [string]$CodeDir, [string]$Lang = "fr", [int]$OwnerPid = 0,
+      [string]$ComfyMode = "portable", [string]$DesktopId = "",
+      [string]$DesktopConfig = "")
 $info = [ordered]@{ which = "%(which)s"; root = $Root; manifest = $Manifest; progress = $ProgressFile
                     skip = $Skip; nomodels = [bool]$NoModels; sevenzip = $SevenZip; uv = $Uv; lang = $Lang
-                    script = $PSCommandPath; owner = $OwnerPid }
+                    script = $PSCommandPath; owner = $OwnerPid; comfy_mode = $ComfyMode; desktop_id = $DesktopId
+                    desktop_config = $DesktopConfig }
 [IO.File]::WriteAllText((Join-Path $Root "engine-ran.json"), ($info | ConvertTo-Json))
 %(body)s
 exit %(code)d
@@ -48,6 +51,7 @@ def setup_dir(tmp_path):
     d = tmp_path / "setup"
     d.mkdir()
     shutil.copy(BOOTSTRAP, d / "bootstrap.ps1")
+    shutil.copy(BOOTSTRAP.parent / "desktop.ps1", d / "desktop.ps1")
     (d / "engine.ps1").write_bytes(stub_engine("bundled"))
     (d / "7zr.exe").write_bytes(b"")
     (d / "uv.exe").write_bytes(b"")
@@ -274,3 +278,46 @@ def test_bootstrap_writes_its_pid_for_the_wizard_and_passes_it_to_the_engine(tmp
         stop()
     assert proc.returncode == 0, proc.stderr
     assert info["owner"] == proc.pid       # the engine keeps writing the bootstrap's PID
+
+
+def _desktop_config(tmp_path, n=2):
+    from tests.test_desktop_ps import make_install, write_config
+    shared = tmp_path / "Shared é" / "models"
+    shared.mkdir(parents=True)
+    installs = [make_install(tmp_path / "installs", f"ComfyUI{k}") for k in range(n)]
+    write_config(tmp_path / "cfg", installs, models_dirs=[shared], yaml_base=shared)
+    return tmp_path / "cfg", installs, shared
+
+
+def _detect(tmp_path, setup_dir, cfg):
+    out = tmp_path / "desktop.txt"
+    proc = subprocess.run([str(POWERSHELL), "-NoProfile", "-ExecutionPolicy", "Bypass", "-File",
+                           str(setup_dir / "bootstrap.ps1"), "-Detect", str(out), "-DesktopConfig", str(cfg)],
+                          env=_env(), capture_output=True, text=True, errors="replace", timeout=60)
+    assert proc.returncode == 0, proc.stdout + proc.stderr
+    return out.read_text(encoding="utf-8").splitlines()
+
+
+def test_detect_mode_writes_installs(tmp_path, setup_dir):
+    cfg, installs, shared = _desktop_config(tmp_path)
+    lines = _detect(tmp_path, setup_dir, cfg)
+    assert lines[0] == "count=2"
+    assert [l for l in lines if l.startswith("install=")] == [
+        f"install={i['id']}|{i['name']}|{i['installPath']}|0.46.4|1" for i in installs]
+    assert f"models={shared}" in lines
+
+
+def test_detect_mode_without_desktop(tmp_path, setup_dir):
+    assert _detect(tmp_path, setup_dir, tmp_path / "none") == ["count=0"]
+
+
+def test_desktop_arguments_reach_the_engine(tmp_path, setup_dir):
+    base, stop = serve({"components.json": manifest_bytes()})
+    try:
+        proc, info = run_bootstrap(setup_dir, tmp_path / "D", base, "-ComfyMode", "desktop", "-DesktopId", "inst-1",
+                                   "-DesktopConfig", str(tmp_path / "cfg"))
+    finally:
+        stop()
+    assert proc.returncode == 0, proc.stderr
+    assert (info["comfy_mode"], info["desktop_id"]) == ("desktop", "inst-1")
+    assert Path(info["desktop_config"]) == tmp_path / "cfg"

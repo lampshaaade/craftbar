@@ -483,7 +483,9 @@ class Api:
                 if not a.busy:
                     return
                 time.sleep(0.25)
-            if a.busy:
+            if a.busy and not getattr(a.comfy, "owned", True):
+                a._message("ComfyUI Desktop ne répond pas : redémarrez-le depuis Comfy Desktop", error=True)
+            elif a.busy:
                 a._message("Arrêt forcé : relance de ComfyUI…")
                 try:
                     a.comfy.restart()
@@ -604,7 +606,29 @@ def main():
         frameless=True, on_top=False, transparent=False, resizable=False, hidden=True, min_size=(100, 40),
         background_color="#2b2b2b", easy_drag=False, focus=True,
     )
-    threading.Thread(target=lambda: app.comfy.ensure_running(timeout=180), daemon=True).start()
+    def start_comfy():
+        try:
+            app.comfy.ensure_running(timeout=180)
+        except Exception as e:   # the first action will say it again
+            app._message(str(e)[:120], error=True)
+            return
+        msg = app.comfy.check_compat()
+        if msg:
+            app._message(msg, error=True)
+
+    def watch_desktop():
+        """ComfyUI Desktop opened meanwhile: the bar switches to its server (one ComfyUI at a time)."""
+        while True:
+            time.sleep(15)
+            try:
+                if not app.busy and app.comfy.adopt_desktop_if_open():
+                    app._message("ComfyUI Desktop est ouvert : CraftBar l'utilise")
+            except Exception:
+                traceback.print_exc()
+
+    threading.Thread(target=start_comfy, daemon=True).start()
+    if app.comfy.settings.mode == "desktop":
+        threading.Thread(target=watch_desktop, daemon=True).start()
 
     def start_threads():
         try:

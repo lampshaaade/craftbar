@@ -103,3 +103,12 @@ def test_background_prompt_is_an_edit_instruction():
     """A description ("the background only") makes Qwen redraw the subject; "remove it" does not."""
     t = prompts.background_prompt("  une plage ")
     assert t.startswith("Remove the main subject") and "une plage." in t and "no people" in t
+
+
+def test_build_maps_model_names():
+    mapping = {"birefnet_hr_matting.safetensors": "craftbar/birefnet_hr_matting.safetensors"}
+    loader = lambda wf: next(n for n in wf.values() if n["class_type"] == "LoadBackgroundRemovalModel")
+    wf = workflows.build("matte_hr", model_names=mapping, IMAGE="x.png")
+    assert loader(wf)["inputs"]["bg_removal_name"] == "craftbar/birefnet_hr_matting.safetensors"
+    wf = workflows.build("matte_hr", model_names={}, IMAGE="x.png")
+    assert loader(wf)["inputs"]["bg_removal_name"] == "birefnet_hr_matting.safetensors"

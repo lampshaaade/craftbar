@@ -12,9 +12,10 @@ CraftBar.
 - L'installateur détecte ComfyUI Desktop et, s'il est là, n'installe pas le ComfyUI portable.
 - Il vérifie la version de ComfyUI ; trop ancienne pour CraftBar, il le dit et explique comment la mettre à jour
   dans Desktop (CraftBar ne met jamais Desktop à jour).
-- L'utilisateur choisit l'emplacement des modèles de CraftBar : **les dossiers de modèles de Desktop** (partagés
-  avec ses workflows) ou **le dossier de CraftBar** (`<D>\models`, séparé). Dans les deux cas, un modèle déjà
-  présent dans les dossiers de Desktop n'est pas retéléchargé.
+- Les modèles de CraftBar vont dans **le dossier de modèles de Desktop** (partagés avec ses workflows) ; un
+  modèle déjà présent n'est pas retéléchargé. *(Révisé le 30/11 après le test réel : l'option « dans le dossier
+  de CraftBar » a été retirée, le serveur de Desktop ouvert par l'utilisateur ne voyant que ses propres dossiers
+  de modèles, ce qui cassait la bascule.)*
 - Les nœuds de CraftBar sont ajoutés aux `custom_nodes` de l'installation Desktop.
 - La barre démarre ce ComfyUI **caché**, comme le portable aujourd'hui ; si Desktop est déjà ouvert, elle utilise
   son serveur.

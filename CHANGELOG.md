@@ -1,5 +1,25 @@
 # Notes de version
 
+## 0.2.0 — à paraître
+
+### ComfyUI Desktop
+- **CraftBar se branche sur ComfyUI Desktop déjà installé** au lieu d'installer un second ComfyUI. L'assistant
+  le détecte (et propose le choix s'il y en a plusieurs), refuse une version trop ancienne (0.46 minimum) en
+  expliquant comment la mettre à jour dans Comfy Desktop, et ajoute seulement les nœuds de CraftBar : rien n'est
+  installé dans le Python de Desktop ni modifié dans ses réglages.
+- **Modèles partagés** : les modèles déjà présents chez Desktop ne sont pas retéléchargés ; ceux qui manquent vont
+  dans son dossier de modèles (utilisables aussi dans vos workflows). Un fichier du même nom mais différent n'est
+  jamais écrasé : celui de CraftBar va dans un sous-dossier `craftbar`.
+- **Sans fenêtre** : la barre démarre elle-même le ComfyUI de Desktop, caché. Si vous ouvrez Comfy Desktop, la
+  barre passe sur son serveur en quelques secondes (jamais deux ComfyUI en même temps) et ne le relance ni ne
+  l'arrête jamais.
+- La désinstallation retire seulement ce que CraftBar a ajouté chez Desktop (le lien vers ses nœuds, les modèles
+  qu'il a téléchargés).
+
+### Divers
+- **Message clair quand un modèle manque** dans ComfyUI, au lieu de l'erreur brute.
+- Au démarrage, la barre signale un ComfyUI trop ancien ou des nœuds de CraftBar non chargés.
+
 ## 0.1.1 — 30 novembre 2026
 
 ### Détourage

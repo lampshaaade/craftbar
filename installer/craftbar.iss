@@ -56,6 +56,7 @@ Source: "bin\uv.exe"; DestDir: "{app}\setup"; Flags: ignoreversion
 Source: "bin\7zr.exe"; DestDir: "{app}\setup"; Flags: ignoreversion
 Source: "engine.ps1"; DestDir: "{app}\setup"; Flags: ignoreversion
 Source: "bootstrap.ps1"; DestDir: "{app}\setup"; Flags: ignoreversion
+Source: "desktop.ps1"; DestDir: "{app}\setup"; Flags: ignoreversion
 Source: "processes.ps1"; DestDir: "{app}\setup"; Flags: ignoreversion
 
 [Tasks]
@@ -114,6 +115,16 @@ var
   SilentCode: Integer;
   OwnerPid: Longword;      { bootstrap.ps1's PID, from the pid= line of the progress file }
   TicksWithoutPid: Integer;
+
+  { ComfyUI Desktop already installed (bootstrap.ps1 -Detect) }
+  DeskPage: TWizardPage;
+  DeskCount: Integer;
+  DeskIds, DeskNames, DeskPaths, DeskVersions: TArrayOfString;
+  DeskOk: array of Boolean;
+  DeskModels: String;
+  DeskRadios: array of TNewRadioButton;
+  SeparateRadio: TNewRadioButton;
+  PrevDeskId: String;   { /UPDATE: the choice made at installation, from CraftBar\config.toml }
 
 { ------------------------------------------------------------------ helpers }
 
@@ -354,6 +365,230 @@ begin
   Result := DirExists(Dir) and not IsEmptyDir(Dir) and not InstallExistsIn(Dir);
 end;
 
+{ ------------------------------------------------------------------ ComfyUI Desktop }
+
+{ Finds the ComfyUI Desktop installs with bootstrap.ps1 -Detect (count=, install=id|name|path|version|ok,
+  models=). Nothing found, or PowerShell failing: DeskCount = 0 and the installation is unchanged. }
+procedure DetectDesktop;
+var
+  Raw: AnsiString;
+  Lines, Parts: TStringList;
+  I, P, Code, N: Integer;
+  Line, Key, Value, OutFile: String;
+begin
+  DeskCount := 0;
+  DeskModels := '';
+  try
+    ExtractTemporaryFile('bootstrap.ps1');
+    ExtractTemporaryFile('desktop.ps1');
+    OutFile := ExpandConstant('{tmp}\desktop.txt');
+    if not Exec(ExpandConstant('{sys}\WindowsPowerShell\v1.0\powershell.exe'),
+                '-NoProfile -ExecutionPolicy Bypass -File ' + QuotePath(ExpandConstant('{tmp}\bootstrap.ps1')) +
+                ' -Detect ' + QuotePath(OutFile), '', SW_HIDE, ewWaitUntilTerminated, Code) or (Code <> 0) then
+    begin
+      Log('ComfyUI Desktop detection did not run (' + IntToStr(Code) + ')');
+      Exit;
+    end;
+    if not LoadStringFromFile(OutFile, Raw) then
+      Exit;
+  except
+    Log('ComfyUI Desktop detection failed: ' + GetExceptionMessage);
+    Exit;
+  end;
+  Lines := TStringList.Create;
+  Parts := TStringList.Create;
+  try
+    Lines.Text := Utf8Decode(Raw);
+    Parts.Delimiter := '|';
+    Parts.StrictDelimiter := True;
+    N := 0;
+    for I := 0 to Lines.Count - 1 do
+    begin
+      Line := Lines[I];
+      P := Pos('=', Line);
+      if P = 0 then
+        Continue;
+      Key := Copy(Line, 1, P - 1);
+      Value := Copy(Line, P + 1, Length(Line));
+      if Key = 'models' then
+        DeskModels := Value
+      else if Key = 'install' then
+      begin
+        Parts.DelimitedText := Value;
+        if Parts.Count < 5 then
+          Continue;
+        SetArrayLength(DeskIds, N + 1);
+        SetArrayLength(DeskNames, N + 1);
+        SetArrayLength(DeskPaths, N + 1);
+        SetArrayLength(DeskVersions, N + 1);
+        SetArrayLength(DeskOk, N + 1);
+        DeskIds[N] := Parts[0];
+        DeskNames[N] := Parts[1];
+        DeskPaths[N] := Parts[2];
+        DeskVersions[N] := Parts[3];
+        DeskOk[N] := Parts[4] = '1';
+        N := N + 1;
+      end;
+    end;
+    DeskCount := N;
+  finally
+    Parts.Free;
+    Lines.Free;
+  end;
+  Log('ComfyUI Desktop installs found: ' + IntToStr(DeskCount));
+end;
+
+{ /UPDATE: keep the choice made at installation (written by the engine in CraftBar\config.toml). }
+procedure ReadPreviousDesktopChoice;
+var
+  Raw: AnsiString;
+  Lines: TStringList;
+  I, P: Integer;
+  Line: String;
+begin
+  PrevDeskId := '';
+  if not LoadStringFromFile(AddBackslash(WizardForm.PrevAppDir) + 'CraftBar\config.toml', Raw) then
+    Exit;
+  Lines := TStringList.Create;
+  try
+    Lines.Text := Utf8Decode(Raw);
+    for I := 0 to Lines.Count - 1 do
+    begin
+      Line := Trim(Lines[I]);
+      if Pos('install_id = "', Line) = 1 then
+      begin
+        PrevDeskId := Copy(Line, 15, Length(Line));
+        P := Pos('"', PrevDeskId);
+        if P > 0 then
+          PrevDeskId := Copy(PrevDeskId, 1, P - 1);
+      end;
+    end;
+  finally
+    Lines.Free;
+  end;
+end;
+
+{ The Desktop install chosen on the page ('' = a separate ComfyUI). }
+function ChosenDesktopId: String;
+var
+  I: Integer;
+begin
+  Result := '';
+  if UpdateMode then
+  begin
+    Result := PrevDeskId;
+    Exit;
+  end;
+  for I := 0 to DeskCount - 1 do
+    if DeskRadios[I].Checked then
+      Result := DeskIds[I];
+end;
+
+{ Space needed in the install folder: with Desktop, neither ComfyUI (2 GB) nor the models (about 22 GB, they
+  go to Desktop's model folder). }
+function NeededGB: Integer;
+begin
+  Result := MinFreeGB;
+  if ChosenDesktopId <> '' then
+    Result := Result - 24;
+end;
+
+procedure CreateDesktopPage;
+var
+  I, Y: Integer;
+  Intro, ModelsLabel: TNewStaticText;
+  AnyChecked: Boolean;
+begin
+  DeskPage := CreateCustomPage(LicPage.ID, CustomMessage('DeskTitle'), CustomMessage('DeskDesc'));
+  Intro := TNewStaticText.Create(DeskPage);
+  Intro.Parent := DeskPage.Surface;
+  Intro.Width := DeskPage.SurfaceWidth;
+  Intro.WordWrap := True;
+  Intro.Caption := CustomMessage('DeskIntro');
+  Y := Intro.Top + Intro.Height + ScaleY(10);
+  SetArrayLength(DeskRadios, DeskCount);
+  AnyChecked := False;
+  for I := 0 to DeskCount - 1 do
+  begin
+    DeskRadios[I] := TNewRadioButton.Create(DeskPage);
+    DeskRadios[I].Parent := DeskPage.Surface;
+    DeskRadios[I].Top := Y;
+    DeskRadios[I].Width := DeskPage.SurfaceWidth;
+    DeskRadios[I].Height := ScaleY(20);
+    DeskRadios[I].Caption := FmtMessage(CustomMessage('DeskUse'), [DeskNames[I], DeskPaths[I], DeskVersions[I]]);
+    if not DeskOk[I] then
+    begin
+      DeskRadios[I].Caption := DeskRadios[I].Caption + CustomMessage('DeskTooOld');
+      DeskRadios[I].Enabled := False;
+    end
+    else if not AnyChecked then
+    begin
+      DeskRadios[I].Checked := True;
+      AnyChecked := True;
+    end;
+    Y := Y + ScaleY(24);
+  end;
+  SeparateRadio := TNewRadioButton.Create(DeskPage);
+  SeparateRadio.Parent := DeskPage.Surface;
+  SeparateRadio.Top := Y;
+  SeparateRadio.Width := DeskPage.SurfaceWidth;
+  SeparateRadio.Height := ScaleY(20);
+  SeparateRadio.Caption := CustomMessage('DeskSeparate');
+  SeparateRadio.Checked := not AnyChecked;
+  Y := Y + ScaleY(34);
+
+  { the models go to Desktop's model folder (its own server, when the user opens Desktop, sees only those) }
+  ModelsLabel := TNewStaticText.Create(DeskPage);
+  ModelsLabel.Parent := DeskPage.Surface;
+  ModelsLabel.Top := Y;
+  ModelsLabel.Width := DeskPage.SurfaceWidth;
+  ModelsLabel.WordWrap := True;
+  ModelsLabel.Caption := FmtMessage(CustomMessage('DeskModels'), [DeskModels]);
+end;
+
+{ Arguments of the engine for the Desktop choice (nothing for a separate ComfyUI). }
+function DesktopParams: String;
+begin
+  Result := '';
+  if ChosenDesktopId = '' then
+    Exit;
+  Result := ' -ComfyMode desktop -DesktopId ' + QuotePath(ChosenDesktopId);
+end;
+
+{ Uninstall: what CraftBar added at ComfyUI Desktop's (logs\desktop-files.txt): the nodes link is removed
+  without following it, the models CraftBar downloaded there are deleted. Nothing else of Desktop's. }
+procedure RemoveDesktopFiles;
+var
+  Raw: AnsiString;
+  Lines: TStringList;
+  I: Integer;
+  Line: String;
+begin
+  if not LoadStringFromFile(ExpandConstant('{app}\logs\desktop-files.txt'), Raw) then
+    Exit;
+  Lines := TStringList.Create;
+  try
+    Lines.Text := Utf8Decode(Raw);
+    for I := 0 to Lines.Count - 1 do
+    begin
+      Line := Lines[I];
+      if Pos('junction|', Line) = 1 then
+      begin
+        { RemoveDir = RemoveDirectory: deletes the link itself, never what it points to }
+        if not RemoveDir(Copy(Line, 10, Length(Line))) then
+          Log('could not remove ' + Line);
+      end
+      else if Pos('model|', Line) = 1 then
+      begin
+        if not DeleteFile(Copy(Line, 7, Length(Line))) then
+          Log('could not delete ' + Line);
+      end;
+    end;
+  finally
+    Lines.Free;
+  end;
+end;
+
 procedure UpdateDirFree;
 var
   Free: Int64;
@@ -362,13 +597,13 @@ begin
   Dir := WizardDirValue;
   Free := FreeBytes(Dir);
   if Free >= 0 then
-    DirFreeLabel.Caption := FmtMessage(CustomMessage('FreeSpace'), [ExtractFileDrive(Dir), FormatGB(Free)])
+    DirFreeLabel.Caption := FmtMessage(CustomMessage('FreeSpace'), [ExtractFileDrive(Dir), FormatGB(Free), IntToStr(NeededGB)])
   else
     DirFreeLabel.Caption := '';
   if NeedsSubfolder(Dir) then
     DirFreeLabel.Caption := DirFreeLabel.Caption + #13#10 +
       FmtMessage(CustomMessage('DirSubfolder'), [AddBackslash(Dir) + 'CraftBar']);
-  if (Free >= 0) and (Free < Int64(MinFreeGB) * GB) then
+  if (Free >= 0) and (Free < Int64(NeededGB) * GB) then
     DirFreeLabel.Font.Color := $0000C0
   else
     DirFreeLabel.Font.Color := WizardForm.Font.Color;
@@ -389,14 +624,14 @@ begin
   Result := True;
   Dir := WizardDirValue;
   Free := FreeBytes(Dir);
-  if (Free < 0) or (Free >= Int64(MinFreeGB) * GB) then
+  if (Free < 0) or (Free >= Int64(NeededGB) * GB) then
     Exit;
   if InstallExistsIn(Dir) then
     Result := Ask(FmtMessage(CustomMessage('LowSpaceUpdate'), [FormatGB(Free), ExtractFileDrive(Dir)]),
                                  mbConfirmation, MB_YESNO, IDYES) = IDYES
   else
   begin
-    Ask(FmtMessage(CustomMessage('NotEnoughSpace'), [FormatGB(Free), ExtractFileDrive(Dir)]),
+    Ask(FmtMessage(CustomMessage('NotEnoughSpace'), [FormatGB(Free), ExtractFileDrive(Dir), IntToStr(NeededGB)]),
                        mbError, MB_OK, IDOK);
     Result := False;
   end;
@@ -414,6 +649,7 @@ begin
     Result := Result + ' -Skip vitmatte';
   if HasSwitch('/NOMODELS') then
     Result := Result + ' -NoModels';
+  Result := Result + DesktopParams;
 end;
 
 procedure PrepareEngineRun;
@@ -1003,7 +1239,13 @@ end;
 procedure InitializeWizard;
 begin
   UpdateMode := HasSwitch('/UPDATE') and (WizardForm.PrevAppDir <> '');
+  if UpdateMode then
+    ReadPreviousDesktopChoice
+  else
+    DetectDesktop;
   CreateLicencePage;
+  if DeskCount > 0 then
+    CreateDesktopPage;
   CreateDirFreeLabel;
   CreateProgressPage;
   CreateLaunchCheck;
@@ -1236,6 +1478,7 @@ begin
       DeleteOutputs := Ask(CustomMessage('UninstOutputs'), mbConfirmation,
                            MB_YESNO or MB_DEFBUTTON2, IDNO) = IDYES;
     RunProcessHelper('stop');
+    RemoveDesktopFiles;
     DeleteCreatedDir('CraftBar');
     DeleteCreatedDir('ComfyUI');
     DeleteCreatedDir('PhotoCraft');

@@ -14,12 +14,34 @@ param(
     [string]$SevenZip,
     [string]$Uv,
     [string]$CodeDir,
-    [ValidateSet("fr", "en")][string]$Lang = "fr"
+    [ValidateSet("fr", "en")][string]$Lang = "fr",
+    [ValidateSet("portable", "desktop")][string]$ComfyMode = "portable",   # desktop: use ComfyUI Desktop's install
+    [string]$DesktopId = "",
+    [string]$DesktopConfig = "",   # Desktop's settings folder (default %APPDATA%\Comfy Desktop)
+    [string]$Detect = ""           # wizard: write the ComfyUI Desktop installs found to this file, and stop
 )
 
 $ErrorActionPreference = "Stop"
 Set-StrictMode -Version 2
 $env:PSModulePath = "$PSHOME\Modules;" + $env:PSModulePath
+. (Join-Path $PSScriptRoot "desktop.ps1")
+if (-not $DesktopConfig) { $DesktopConfig = Get-DefaultDesktopConfig }
+
+# Wizard page "ComfyUI already installed": count=, one install=id|name|path|version|supported per install,
+# models= (the first install's first model folder). No manifest, no network.
+if ($Detect) {
+    $installs = @(Get-DesktopInstalls $DesktopConfig)
+    $lines = @("count=$($installs.Count)")
+    foreach ($i in $installs) {
+        $lines += "install=$($i.Id)|$($i.Name)|$($i.InstallPath)|$($i.Version)|$(if ($i.Supported) { 1 } else { 0 })"
+    }
+    if ($installs.Count) {
+        $dirs = @(Get-DesktopModelDirs $DesktopConfig $installs[0])
+        if ($dirs.Count) { $lines += "models=$($dirs[0])" }
+    }
+    [IO.File]::WriteAllText($Detect, (($lines -join "`r`n") + "`r`n"), (New-Object Text.UTF8Encoding $false))
+    exit 0
+}
 
 # Version of the wizard; a manifest whose min_installer is higher needs a newer CraftBar-Setup.exe.
 $INSTALLER_VERSION = 1
@@ -214,6 +236,9 @@ if ($NoModels) { $arguments += "-NoModels" }
 if ($CodeDir) { $arguments += @("-CodeDir", $CodeDir) }
 if ($SevenZip) { $arguments += @("-SevenZip", $SevenZip) }
 if ($Uv) { $arguments += @("-Uv", $Uv) }
+if ($ComfyMode -eq "desktop") {
+    $arguments += @("-ComfyMode", "desktop", "-DesktopId", $DesktopId, "-DesktopConfig", $DesktopConfig)
+}
 
 Write-Log "running $engine"
 $powershell = Join-Path $PSHOME "powershell.exe"

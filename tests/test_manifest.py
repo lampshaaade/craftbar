@@ -88,3 +88,10 @@ def test_requirements_lock_pins_every_dependency_with_hashes():
     out = subprocess.run(["git", "check-attr", "export-ignore", "requirements.lock"], cwd=ROOT,
                          capture_output=True, text=True).stdout
     assert "export-ignore: set" not in out
+
+
+def test_manifest_has_min_comfyui(tmp_path):
+    from build_manifest import build_manifest
+    z = tmp_path / "craftbar-0.2.0.zip"
+    z.write_bytes(b"abc")
+    assert build_manifest(TEMPLATE, "0.2.0", z)["min_comfyui"] == "0.46.0"

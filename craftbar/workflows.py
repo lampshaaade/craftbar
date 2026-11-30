@@ -17,10 +17,17 @@ def _template(name: str) -> dict:
     return json.loads((DIR / f"{name}.json").read_text(encoding="utf-8"))
 
 
-def build(name: str, **values) -> dict:
+def build(name: str, model_names: dict[str, str] | None = None, **values) -> dict:
+    """The template with its $PLACEHOLDERS filled; model file names renamed by `model_names` (default: the
+    installer's [models] block, for files kept beside a different one of the same name)."""
+    if model_names is None:
+        from .config import COMFY
+        model_names = COMFY.model_names
     wf = copy.deepcopy(_template(name))
 
     def sub(v):
+        if isinstance(v, str) and v in model_names:
+            return model_names[v]
         if isinstance(v, str):
             m = _PH.match(v)
             if m:
