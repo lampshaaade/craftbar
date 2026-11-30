@@ -32,9 +32,9 @@ perspective, light and shadow.
 </details>
 
 <details>
-<summary><b>Remove object</b>: the cat's bowl erased (12 s)</summary>
+<summary><b>Remove object</b>: a bottle erased from a lawn (12 s)</summary>
 <br>
-A rough selection around the bowl: the bowl is found and erased, the table edge and the wall behind are rebuilt.
+A rough selection around the bottle: the bottle is found and erased, the grass is rebuilt around it.
 <br><br>
 <img src="docs/images/example-remove.jpg" alt="Remove object" loading="lazy">
 </details>
