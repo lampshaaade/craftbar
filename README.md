@@ -13,7 +13,7 @@ layer) and offers the matching actions, like Photoshop's contextual task bar.
 
 ## See it in action
 
-<details open>
+<details>
 <summary><b>Remove background, then a new background behind the subject</b> (7 s + 28 s)</summary>
 <br>
 Curls and loose hairs kept, colours of the old wall removed from the edges, then a generated terrace laid out
@@ -32,7 +32,7 @@ perspective, light and shadow.
 </details>
 
 <details>
-<summary><b>Remove object</b>: the cat's bowl erased (15 s)</summary>
+<summary><b>Remove object</b>: the cat's bowl erased (12 s)</summary>
 <br>
 A rough selection around the bowl: the bowl is found and erased, the table edge and the wall behind are rebuilt.
 <br><br>
