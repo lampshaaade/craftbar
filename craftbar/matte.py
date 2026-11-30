@@ -222,13 +222,19 @@ def colour_alpha(img: np.ndarray, alpha: np.ndarray, min_contrast: float = 35.0,
     return np.clip(np.round(out * 255), 0, 255).astype(np.uint8)
 
 
+def _grow_mask(b: np.ndarray, n: int) -> np.ndarray:
+    from PIL import Image, ImageFilter
+    return np.asarray(Image.fromarray((b * 255).astype(np.uint8)).filter(ImageFilter.MaxFilter(2 * n + 1))) > 0
+
+
 def open_background_gaps(img: np.ndarray, alpha: np.ndarray, tol: float = 20.0, ring_min: float = 70.0,
-                         max_frac: float = 2e-4, pale_max: float = 0.55) -> np.ndarray:
+                         max_frac: float = 2e-4, pale_max: float = 0.55,
+                         catch_ring: float = 10.0) -> np.ndarray:
     """Background seen through jewellery, between fingers... that the model called solid: small patches
     with the background's colour, flat, inside the subject, whose surroundings are clearly not
     background-coloured (gold links, skin, shadow). A pearl's highlight also has the background's colour
-    but sits on the pale pearl (surroundings close to the background): it stays. Big patches (a white
-    garment) stay too."""
+    but sits on the pale pearl (surroundings close to the background): it stays, as does an eye's catchlight
+    (brighter than the background, on a dark pupil). Big patches (a white garment) stay too."""
     I = np.asarray(img, dtype=np.float64)[..., :3]
     a = np.asarray(alpha)
     h, w = a.shape
@@ -272,6 +278,14 @@ def open_background_gaps(img: np.ndarray, alpha: np.ndarray, tol: float = 20.0, 
             continue
         if lum[gy:gy + sub.shape[0], gx:gx + sub.shape[1]][sub].std() > 8:
             continue
+        # a catchlight (an eye's highlight, a glint on black glass) is the subject's own light: brighter
+        # than the backdrop, on a near-black pupil. Background seen through a hole is never brighter.
+        # (its clipped core is too bright to be a candidate: judge the pupil a few pixels out)
+        lsub = lum[gy:gy + sub.shape[0], gx:gx + sub.shape[1]]
+        pupil = _grow_mask(sub, 8) & ~_grow_mask(sub, 4)
+        if (pupil.any() and np.median(lsub[pupil]) < catch_ring
+                and lsub[_grow_mask(sub, 3)].max() > (B[gy:gy + sub.shape[0], gx:gx + sub.shape[1]][sub] @ GREY_W).mean() + 6):
+            continue
         # a pearl's highlight sits on a pale neutral body (even a shaded pearl): mostly light, unsaturated
         # pixels around it; a hole is ringed by gold, skin or shadow
         Iring = I[gy:gy + sub.shape[0], gx:gx + sub.shape[1]][ring]
@@ -296,19 +310,50 @@ def open_background_gaps(img: np.ndarray, alpha: np.ndarray, tol: float = 20.0, 
     return out
 
 
+def _resize_f(a: np.ndarray, size: tuple[int, int], resample) -> np.ndarray:
+    """Resize a float array (h, w) or (h, w, c) to size = (width, height), channel by channel."""
+    from PIL import Image
+    if (a.shape[1], a.shape[0]) == size:
+        return np.asarray(a, np.float64)
+    chans = a[..., None] if a.ndim == 2 else a
+    out = np.stack([np.asarray(Image.fromarray(np.ascontiguousarray(chans[..., c], np.float32), "F")
+                               .resize(size, resample), np.float64) for c in range(chans.shape[-1])], -1)
+    return out[..., 0] if a.ndim == 2 else out
+
+
+def _reduce_weighted(I: np.ndarray, weight: np.ndarray, size: tuple[int, int]):
+    """(I, weight) reduced to `size` so that the reduced I x weight is the box average of I x weight:
+    weighted local means of the reduced pair match those of the full pair."""
+    from PIL import Image
+    ws = _resize_f(weight, size, Image.BOX)
+    Iw = _resize_f(I * weight[..., None], size, Image.BOX)
+    return Iw / np.maximum(ws, 1e-9)[..., None], ws
+
+
+def _enlarge(a: np.ndarray, size: tuple[int, int]) -> np.ndarray:
+    from PIL import Image
+    return _resize_f(a, size, Image.BILINEAR)
+
+
 def decontaminate(img: np.ndarray, alpha: np.ndarray) -> np.ndarray:
     """Estimate the foreground colour F of edge pixels, I = a·F + (1-a)·B, with B the old background
     colour averaged from nearby fully transparent pixels. Solid subject pixels are returned unchanged."""
     I = np.asarray(img, dtype=np.float64)[..., :3]
     a = np.asarray(alpha, dtype=np.float64) / 255.0
     h, w = a.shape
-    r = max(8, round(0.015 * max(h, w)))
+    # The local means vary slowly (windows of 1.5 % of the image and wider): computed on a copy about
+    # 700 px wide and enlarged back, they cost a few percent of full resolution; F itself stays per pixel.
+    f = max(1, int(np.ceil(max(h, w) / 700)))
+    small = (max(1, round(w / f)), max(1, round(h / f)))
+    r = max(8, round(0.015 * max(h, w) / f))
     sure_bg = (a < 0.05).astype(np.float64)
-    B, den = _local_mean(I, sure_bg, r)   # widened smoothly where no background pixel is close
+    Bs, dens = _local_mean(*_reduce_weighted(I, sure_bg, small), r)   # widened where no background is close
+    B, den = _enlarge(Bs, (w, h)), _enlarge(dens, (w, h))
     B = np.where((den < 1e-3)[..., None], I, B)
     F = (I - (1 - a[..., None]) * B) / np.maximum(a, 0.15)[..., None]
     sure_fg = (a > 0.95).astype(np.float64)
-    Fe, fden = _normalised_mean(I, sure_fg, r)
+    Fes, fdens = _normalised_mean(*_reduce_weighted(I, sure_fg, small), r)
+    Fe, fden = _enlarge(Fes, (w, h)), _enlarge(fdens, (w, h))
     Fe = np.where((fden < 1e-3)[..., None], F, Fe)
     F = np.where((a < 0.15)[..., None], Fe, F)
     out = np.where((a >= 0.99)[..., None], I, F)

@@ -59,6 +59,18 @@ def test_live_remove_background(env):
     _snap(pc, idx, "remove_background.png")
 
 
+def test_live_remove_background_as_mask(env):
+    pc, a, idx = env
+    a.cutout_as_mask = True
+    before = pc.run("document.inspect", {"document": idx})["layers"]
+    assert a.remove_background().ok
+    layers = pc.run("document.inspect", {"document": idx})["layers"]
+    assert len(layers) == len(before)                      # no new layer
+    assert any(l["hasMask"] for l in layers)
+    assert not pc.state().has_selection
+    _snap(pc, idx, "remove_background_mask.png")
+
+
 def test_live_fill_removes_bowl(env):
     pc, a, idx = env
     pc.run("select.rect", {"x": 40, "y": 720, "width": 320, "height": 180})

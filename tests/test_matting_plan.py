@@ -5,7 +5,7 @@ import numpy as np
 from PIL import Image, ImageDraw
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "comfy_nodes" / "craftbar_nodes"))
-from plan import BG, FG, UNKNOWN, make_trimap, merge_tiles, tile_plan  # noqa: E402
+from plan import BG, FG, UNKNOWN, birefnet_bytes, make_trimap, merge_tiles, pick_resolution, tile_plan  # noqa: E402
 
 
 def _disc(size=400, r=120):
@@ -51,3 +51,28 @@ def test_merge_keeps_sure_regions_and_uses_the_model_in_the_band():
     assert a.dtype == np.uint8
     assert a[200, 200] == 255 and a[5, 5] == 0
     assert a[200, 320] in (127, 128)                        # band pixel = model's 0.5
+
+
+GB = 1024 ** 3
+
+
+def test_birefnet_estimate_matches_the_measured_peaks():
+    # measured on an RTX 3080 (autocast fp16): 2048 px 8.67 GB, 1536 px 4.88 GB, 1024 px 2.17 GB of activations
+    for size, measured in ((2048, 8.67), (1536, 4.88), (1024, 2.17)):
+        assert measured * GB <= birefnet_bytes(size) <= (measured + 1.0) * GB
+
+
+def test_pick_resolution_keeps_the_requested_size_when_it_fits():
+    assert pick_resolution(2048, 10 * GB) == 2048
+
+
+def test_pick_resolution_steps_down_when_the_card_is_shared():
+    # PhotoCraft and the desktop hold part of a 10 GB card: 2048 px would spill into shared memory (minutes)
+    chosen = pick_resolution(2048, 6 * GB)
+    assert chosen < 2048 and chosen % 256 == 0
+    assert birefnet_bytes(chosen) <= 6 * GB
+
+
+def test_pick_resolution_never_goes_below_1024():
+    assert pick_resolution(2048, 1 * GB) == 1024
+    assert pick_resolution(768, 1 * GB) == 768   # a smaller request is kept as is

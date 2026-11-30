@@ -724,6 +724,42 @@ function Install-PythonEnv($Component) {
     }
     $code = Invoke-Tool $uvExe (@("pip", "install", "--python", $python) + $requirements)
     if ($code -ne 0) { throw (New-EngineError (Get-Text "uv_fail" $code $script:LogFile)) }
+    Repair-WindowlessPython $venv
+}
+
+# PE subsystem of an .exe: 2 = windowed (GUI), 3 = console; 0 when unreadable.
+function Get-PeSubsystem([string]$Path) {
+    try {
+        $b = [IO.File]::ReadAllBytes($Path)
+        $pe = [BitConverter]::ToInt32($b, 0x3C)
+        return [int][BitConverter]::ToUInt16($b, $pe + 24 + 68)
+    } catch { return 0 }
+}
+
+# uv makes the venv's pythonw.exe a console launcher, so a terminal opens with the bar. The base Python's
+# own pythonw.exe (windowed) runs the venv as well when it sits in Scripts with its DLLs (pyvenv.cfg one
+# folder up gives it the venv): it replaces the launcher. python.exe stays as uv made it.
+function Repair-WindowlessPython([string]$Venv) {
+    $scripts = Join-Path $Venv "Scripts"
+    $pythonw = Join-Path $scripts "pythonw.exe"
+    $cfg = Join-Path $Venv "pyvenv.cfg"
+    if (-not [IO.File]::Exists($pythonw) -or -not [IO.File]::Exists($cfg)) { return }
+    if ((Get-PeSubsystem $pythonw) -eq 2) { return }
+    $home_ = $null
+    foreach ($line in [IO.File]::ReadAllLines($cfg)) {
+        if ($line -match '^\s*home\s*=\s*(.+?)\s*$') { $home_ = $Matches[1] }
+    }
+    if (-not $home_) { Write-Log "pythonw: no home in $cfg"; return }
+    $basew = Join-Path $home_ "pythonw.exe"
+    if (-not [IO.File]::Exists($basew) -or (Get-PeSubsystem $basew) -ne 2) { Write-Log "pythonw: no windowed pythonw.exe in $home_"; return }
+    foreach ($dll in [IO.Directory]::GetFiles($home_, "*.dll")) {
+        $name = [IO.Path]::GetFileName($dll)
+        if ($name -like "python3*.dll" -or $name -like "vcruntime*.dll") {
+            Copy-Item -LiteralPath $dll -Destination (Join-Path $scripts $name) -Force
+        }
+    }
+    Copy-Item -LiteralPath $basew -Destination $pythonw -Force
+    Write-Log "pythonw.exe: windowed copy from $home_"
 }
 
 function Get-ExtraModelPaths([string]$Models) {

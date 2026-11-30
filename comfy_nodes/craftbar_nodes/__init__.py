@@ -7,20 +7,70 @@
 """
 from __future__ import annotations
 
+import logging
 import os
 import sys
+import time
 
 import numpy as np
 import torch
 
 sys.path.insert(0, os.path.dirname(__file__))
-from plan import make_trimap, merge_tiles, tile_plan  # noqa: E402
+from plan import birefnet_bytes, make_trimap, merge_tiles, pick_resolution, tile_plan  # noqa: E402
 from lama import CraftBar_LamaInpaint  # noqa: E402
 
 import comfy.model_management as mm  # noqa: E402
 import folder_paths  # noqa: E402
 
 IMAGENET = ([0.485, 0.456, 0.406], [0.229, 0.224, 0.225])
+
+
+# A 2048-px pass takes 1-4 s when it fits in VRAM. Past this, it has spilled into shared memory (the free
+# VRAM the driver reports is optimistic when other apps use the card): give up and redo it at 1024 px.
+SLOW_PASS_S = 20.0
+FALLBACK_SIZE = 1024
+SYNC_EVERY = 64   # layers between GPU syncs, so the checks below follow the GPU and not the CPU queue
+
+
+class _TooSlow(Exception):
+    pass
+
+
+class _Watch:
+    """Called before each layer of the model: "Annuler" (ComfyUI only looks at its interrupt flag between
+    nodes, and the model is one long call) and the time budget."""
+
+    def __init__(self, deadline: float, sync: bool):
+        self.deadline, self.sync, self.calls = deadline, sync, 0
+
+    def __call__(self, *_):
+        self.calls += 1
+        if self.sync and self.calls % SYNC_EVERY == 0:
+            torch.cuda.synchronize()
+        if mm.processing_interrupted():
+            mm.throw_exception_if_processing_interrupted()
+        if time.monotonic() > self.deadline:
+            raise _TooSlow()
+
+
+def _modules(bg_model):
+    model = getattr(bg_model, "model", None)
+    return list(model.modules()) if isinstance(model, torch.nn.Module) else []
+
+
+def _encode(m, image, size, watch, on_cuda):
+    m.image_size = size
+    hooks = [mod.register_forward_pre_hook(watch) for mod in _modules(m)]
+    try:
+        # fp16 activations (the weights already are): faster and 0.5 GB less at 2048 px, same mask
+        with torch.autocast("cuda", dtype=torch.float16, enabled=on_cuda):
+            mask = m.encode_image(image)
+        if on_cuda:
+            torch.cuda.synchronize()
+        return mask
+    finally:
+        for h in hooks:
+            h.remove()
 
 
 class CraftBar_RemoveBackgroundHR:
@@ -39,12 +89,33 @@ class CraftBar_RemoveBackgroundHR:
 
     def run(self, bg_removal_model, image, resolution, normalize):
         m = bg_removal_model
+        size = resolution
+        device = getattr(m, "load_device", None) or mm.get_torch_device()
+        on_cuda = torch.device(device).type == "cuda"
+        if on_cuda:
+            # Make room among ComfyUI's own models (Qwen may sit in VRAM), then size the pass to what is
+            # free on the card (PhotoCraft and the desktop use it too), keeping a margin: the figure is
+            # optimistic, and a pass that does not fit spills into shared memory (GPU at 100 % for minutes).
+            mm.free_memory(birefnet_bytes(resolution), device)
+            free = torch.cuda.mem_get_info(device)[0]
+            size = pick_resolution(resolution, int(free * 0.85))
+            if size != resolution:
+                logging.info("CraftBar_RemoveBackgroundHR: %.1f GB free on the card, working at %d px instead of %d",
+                             free / 1024 ** 3, size, resolution)
         saved = (m.image_size, m.image_mean, m.image_std)
         try:
-            m.image_size = resolution
             if normalize == "imagenet":
                 m.image_mean, m.image_std = IMAGENET
-            return (m.encode_image(image),)
+            if size > FALLBACK_SIZE:
+                try:
+                    return (_encode(m, image, size, _Watch(time.monotonic() + SLOW_PASS_S, on_cuda), on_cuda).float(),)
+                except _TooSlow:
+                    logging.warning("CraftBar_RemoveBackgroundHR: %d px over %.0f s (VRAM shared with other apps), "
+                                    "redone at %d px", size, SLOW_PASS_S, FALLBACK_SIZE)
+                    if on_cuda:
+                        torch.cuda.empty_cache()
+                    size = FALLBACK_SIZE
+            return (_encode(m, image, size, _Watch(float("inf"), on_cuda), on_cuda).float(),)
         finally:
             m.image_size, m.image_mean, m.image_std = saved
 

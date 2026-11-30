@@ -101,6 +101,7 @@ class Actions:
     def __init__(self, pc, comfy, use_native: bool = False):
         self.pc, self.comfy, self.use_native = pc, comfy, use_native
         self.hair_refine = False  # ViTMatte edge pass (menu ⋯): softer fur, but can fade whiskers
+        self.cutout_as_mask = False  # menu ⋯: mask the original layer instead of a new cut-out layer
 
     # ---- helpers --------------------------------------------------------------
     def _doc(self):
@@ -119,11 +120,12 @@ class Actions:
     def _upload(self, img, kind):
         return self.comfy.upload(img, f"pca_{kind}_{uuid.uuid4().hex[:8]}.png")
 
-    def _subject_mask(self, st, progress, with_image: bool = False):
+    def _subject_mask(self, st, progress, with_image: bool = False, source: Image.Image | None = None):
         """BiRefNet HR-matting at 2048 px (true soft alpha: whiskers, fur), optionally refined by ViTMatte,
         re-fitted to very large images, with stray specks removed and pinholes filled."""
         from .matte import clean_islands, colour_alpha, open_background_gaps, refine_alpha
-        img = self.pc.export_composite(st.index)
+        # `source`: what to cut out (the selected layer alone); else what is visible
+        img = source if source is not None else self.pc.export_composite(st.index)
         wf = "matte_hr_vitmatte" if self.hair_refine else "matte_hr"
         if progress:
             progress(0.0, "Préparation de la mémoire vidéo…")
@@ -185,13 +187,27 @@ class Actions:
             self.pc.run("layer.removeBackground", {})
             return ActionResult(True, "Arrière-plan supprimé")
         from .matte import decontaminate
-        m, comp = self._subject_mask(st, progress, with_image=True)
+        # Only the selected layer: whatever lies above it (visible or not) changes neither the mask nor
+        # the cut-out's pixels. Its transparent parts are seen on white by the model.
+        layer = self.pc.export_layer_rgba(st.index, st.active_layer)
+        layer_alpha = layer.getchannel("A")
+        if layer_alpha.getextrema()[1] == 0:
+            return ActionResult(False, "Le calque sélectionné est vide")
+        src = Image.new("RGB", layer.size, (255, 255, 255))
+        src.paste(layer.convert("RGB"), (0, 0), layer_alpha)
+        m, comp = self._subject_mask(st, progress, with_image=True, source=src)
         if m is None:
             return ActionResult(False, "Aucun sujet trouvé")
+        if self.cutout_as_mask:
+            # The original layer keeps its pixels and gets the subject as its layer mask: editable and
+            # reversible, but the edges keep the old background's colour (no decontamination).
+            self.pc.mask_to_selection(st.index, m)
+            self.pc.reveal_selection_as_mask(st.index, st.active_layer)
+            self.pc.run("select.deselect", {})
+            return ActionResult(True, "Arrière-plan masqué (masque de fusion sur le calque)")
         # Edge pixels still carry the old background's colour: a mask alone keeps that halo. The cut-out
         # is a new layer with decontaminated colours; the original layer is kept, only hidden.
-        layer = self.pc.export_layer_rgba(st.index, st.active_layer)
-        alpha = np.minimum(np.asarray(m), np.asarray(layer.getchannel("A")))
+        alpha = np.minimum(np.asarray(m), np.asarray(layer_alpha))
         pixels = decontaminate(np.asarray(comp), alpha)
         lid = self.pc.place_layer(st.index, Image.fromarray(pixels), (0, 0), "Sujet détouré",
                                   Image.fromarray(alpha), above_layer=st.active_layer)

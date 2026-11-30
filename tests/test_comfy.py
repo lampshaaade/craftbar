@@ -127,3 +127,39 @@ def test_make_room_unloads_models_only_when_vram_is_short(monkeypatch):
     posted.clear()
     c.make_room(4)
     assert not posted
+
+
+NETSTAT = """
+Active Connections
+
+  Proto  Local Address          Foreign Address        State           PID
+  TCP    0.0.0.0:135            0.0.0.0:0              LISTENING       1204
+  TCP    127.0.0.1:8188         0.0.0.0:0              LISTENING       21912
+  TCP    127.0.0.1:8188         127.0.0.1:50211        ESTABLISHED     21912
+  TCP    127.0.0.1:50211        127.0.0.1:8188         ESTABLISHED     9412
+  TCP    127.0.0.1:81880        0.0.0.0:0              LISTENING       777
+  TCP    [::1]:8188             [::]:0                 LISTENING       21913
+"""
+
+
+def test_listening_pids_finds_only_the_server_on_that_port():
+    from craftbar.comfy import listening_pids
+    assert listening_pids(NETSTAT, 8188) == {21912, 21913}
+    assert listening_pids(NETSTAT, 9999) == set()
+
+
+def test_stop_kills_the_process_listening_on_comfyui_port():
+    killed = []
+    c = ComfyClient(url="http://127.0.0.1:8188", autostart=False)
+    c.alive = lambda: False
+    c.stop(netstat=lambda: NETSTAT, kill=killed.append, timeout=0)
+    assert sorted(killed) == [21912, 21913]
+
+
+def test_restart_stops_then_starts_again():
+    order = []
+    c = ComfyClient(url="http://127.0.0.1:8188", autostart=False)
+    c.stop = lambda **kw: order.append("stop")
+    c.ensure_running = lambda timeout=180: order.append("start")
+    c.restart()
+    assert order == ["stop", "start"]

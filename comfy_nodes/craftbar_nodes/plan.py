@@ -63,3 +63,26 @@ def merge_tiles(trimap: np.ndarray, tiles, results) -> np.ndarray:
     band = np.where(wsum > 0, acc / np.maximum(wsum, 1e-9), trimap / 255.0)
     a = np.where(trimap == FG, 1.0, np.where(trimap == BG, 0.0, band))
     return np.clip(np.round(a * 255), 0, 255).astype(np.uint8)
+
+
+# BiRefNet_HR activations grow with the square of the working size: measured on an RTX 3080 with autocast fp16,
+# 8.67 GB at 2048 px, 6.64 GB at 1792, 4.88 GB at 1536, 2.17 GB at 1024 (about 2.07 GB per megapixel).
+# Past the free VRAM, Windows pages the card to system memory: the GPU shows 100 % and a cut-out takes minutes.
+_BIREFNET_GB_PER_MPX = 2.07
+_BIREFNET_MARGIN_GB = 0.6   # the model weights (0.4 GB) and the resize to the image size
+
+
+def birefnet_bytes(size: int) -> int:
+    """VRAM a BiRefNet pass at size x size needs, weights included."""
+    return int((_BIREFNET_GB_PER_MPX * size * size / 2 ** 20 + _BIREFNET_MARGIN_GB) * 1024 ** 3)
+
+
+def pick_resolution(requested: int, free_bytes: int, floor: int = 1024, step: int = 256) -> int:
+    """The largest working size <= requested that fits in free_bytes, in steps of `step`, never below `floor`
+    (a request already below the floor is kept)."""
+    if requested <= floor:
+        return requested
+    size = requested
+    while size > floor and birefnet_bytes(size) > free_bytes:
+        size = max(floor, (size - 1) // step * step)
+    return size

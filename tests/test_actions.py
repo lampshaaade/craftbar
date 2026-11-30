@@ -145,6 +145,50 @@ def test_remove_background_makes_a_clean_cutout_layer_and_hides_the_original():
     assert "reveal" not in pc.names()
 
 
+class RedLayerPC(LayerPC):
+    """The selected layer is red; the visible composite (with layers above it) is dark blue."""
+
+    def export_layer_rgba(self, doc, layer_id):
+        self.calls.append(("export_layer_rgba", doc, layer_id))
+        return Image.new("RGBA", (self.st.width, self.st.height), (200, 10, 10, 255))
+
+    def place_layer(self, doc, image, xy, name, mask=None, above_layer=None):
+        self.placed_image = image
+        return super().place_layer(doc, image, xy, name, mask, above_layer)
+
+
+def test_remove_background_works_on_the_selected_layer_only():
+    """Layers above (visible or not) must not change the mask nor end up in the cut-out's pixels."""
+    pc = RedLayerPC(_state(active_layer=7))
+    assert Actions(pc, SpeckComfy()).remove_background().ok
+    assert "export_composite" not in pc.names()
+    assert pc.placed_image.getpixel((500, 400))[:3] == (200, 10, 10)
+
+
+def test_remove_background_on_an_empty_layer_says_so():
+    class EmptyLayerPC(LayerPC):
+        def export_layer_rgba(self, doc, layer_id):
+            return Image.new("RGBA", (self.st.width, self.st.height), (0, 0, 0, 0))
+    pc = EmptyLayerPC(_state(active_layer=7))
+    r = Actions(pc, SpeckComfy()).remove_background()
+    assert not r.ok and "vide" in r.message_fr
+
+
+def test_remove_background_as_mask_masks_the_original_layer():
+    """Option: no new layer; the subject mask becomes the original layer's own mask (editable, reversible)."""
+    pc = LayerPC(_state(active_layer=7))
+    a = Actions(pc, SpeckComfy())
+    a.cutout_as_mask = True
+    r = a.remove_background()
+    assert r.ok
+    names = pc.names()
+    assert "place_layer" not in names and "export_composite" not in names   # the selected layer alone
+    assert names.index("mask_to_selection") < names.index("reveal")
+    assert ("reveal", 0, 7) in pc.calls
+    assert ("run", "select.deselect", {}) in pc.calls
+    assert ("run", "layer.setProps", {"layer": 7, "visible": False}) not in pc.calls
+
+
 def test_generate_image_layer_covers_canvas():
     pc = FakePC(_state())
     r = Actions(pc, FakeComfy()).generate_image("a lighthouse", n=2)

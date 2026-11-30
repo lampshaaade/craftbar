@@ -540,3 +540,40 @@ def test_python_environment_installs_from_the_lock_when_present(tmp_path, with_l
         assert "pyproject.toml" not in args
     else:
         assert "pyproject.toml" in args and "--require-hashes" not in args
+
+
+def _pe(subsystem: int, tag: bytes) -> bytes:
+    """A minimal PE header: just enough for the engine to read the subsystem (2 GUI, 3 console)."""
+    b = bytearray(512)
+    b[0:2] = b"MZ"
+    b[0x3C:0x40] = (0x80).to_bytes(4, "little")
+    b[0x80:0x84] = b"PE\0\0"
+    b[0x80 + 24 + 68:0x80 + 24 + 70] = subsystem.to_bytes(2, "little")
+    return bytes(b) + tag
+
+
+def test_python_environment_gets_a_windowless_pythonw(tmp_path):
+    """uv makes pythonw.exe a console launcher (a terminal opens with the bar): it is replaced by the base
+    Python's own pythonw.exe and its DLLs, which run the venv without a window."""
+    root = tmp_path / "D"
+    bar = root / "CraftBar"
+    scripts = bar / ".venv" / "Scripts"
+    scripts.mkdir(parents=True)
+    home = tmp_path / "base python"
+    home.mkdir()
+    (home / "pythonw.exe").write_bytes(_pe(2, b"gui"))
+    for dll in ("python3.dll", "python312.dll", "vcruntime140.dll", "vcruntime140_1.dll"):
+        (home / dll).write_bytes(dll.encode())
+    (bar / ".venv" / "pyvenv.cfg").write_text(f"home = {home}\nversion_info = 3.12.13\n", encoding="utf-8")
+    (scripts / "python.exe").write_bytes(_pe(3, b"launcher"))
+    (scripts / "pythonw.exe").write_bytes(_pe(3, b"launcher"))
+    (bar / "pyproject.toml").write_bytes(CODE_FILES["pyproject.toml"])
+    (bar / ".version").write_text("0.1.0", encoding="utf-8")
+    uv, _ = _fake_uv(tmp_path)
+    manifest = write_manifest(tmp_path, [code_component("http://127.0.0.1:9/unused.zip")])
+    code, progress, _ = run_engine(root, manifest, "-Uv", str(uv))
+    assert code == 0, progress
+    assert (scripts / "pythonw.exe").read_bytes() == _pe(2, b"gui")
+    assert (scripts / "python312.dll").read_bytes() == b"python312.dll"
+    assert (scripts / "vcruntime140_1.dll").exists()
+    assert (scripts / "python.exe").read_bytes() == _pe(3, b"launcher")   # the console one stays

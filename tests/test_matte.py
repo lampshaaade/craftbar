@@ -248,3 +248,17 @@ def test_a_shaded_pearl_highlight_is_not_a_hole():
     out = open_background_gaps(img, alpha)
     assert out[337, 297] == 255
     assert all(out[cy, cx] < 40 for cy, cx in gaps)
+
+
+def test_an_eye_catchlight_is_not_a_hole():
+    """A catchlight is the subject's own light: brighter than the studio background, on a near-black
+    pupil. It must stay opaque, while the bracelet's real gaps still open."""
+    from craftbar.matte import open_background_gaps
+    img, alpha, gaps = _bracelet_scene()
+    y, x = np.mgrid[0:400, 0:400]
+    img[np.hypot(y - 330, x - 300) < 30] = (190, 140, 110)                   # skin around the eye
+    img[np.hypot(y - 330, x - 300) < 20] = (4, 3, 3)                         # the pupil (and dark iris)
+    img[np.hypot(y - 327, x - 297) < 4] = (247, 247, 247)                    # its catchlight, just above the backdrop
+    out = open_background_gaps(img, alpha)
+    assert out[327, 297] == 255
+    assert all(out[cy, cx] < 40 for cy, cx in gaps)

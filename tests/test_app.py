@@ -491,3 +491,53 @@ def test_closing_the_tutorial_window_any_way_counts_as_seen(monkeypatch):
     assert appmod._load_settings()["tutorial_done"] is True and app.tutorial is None
     Api(app).tutorial_done()                      # idempotent after the closed event
     assert appmod._load_settings()["tutorial_done"] is True
+
+
+class StuckComfy:
+    """A job that ignores /interrupt (one long GPU call): only a restart ends it."""
+
+    def __init__(self, app):
+        self.app, self.calls = app, []
+
+    def interrupt(self):
+        self.calls.append("interrupt")
+
+    def restart(self, timeout=180):
+        self.calls.append("restart")
+        self.app.busy = False   # the killed job's action ends
+
+
+class PoliteComfy(StuckComfy):
+    def interrupt(self):
+        self.calls.append("interrupt")
+        self.app.busy = False
+
+
+def _wait(pred, t=3.0):
+    import time
+    end = time.time() + t
+    while time.time() < end and not pred():
+        time.sleep(0.02)
+
+
+def test_cancel_restarts_comfyui_when_the_job_ignores_the_interrupt():
+    app = App()
+    app.comfy, app.busy, app.cancel_grace = StuckComfy(app), True, 0.2
+    Api(app).cancel()
+    _wait(lambda: "restart" in app.comfy.calls)
+    assert app.comfy.calls == ["interrupt", "restart"]
+
+
+def test_cancel_does_not_restart_when_the_job_stops():
+    import time
+    app = App()
+    app.comfy, app.busy, app.cancel_grace = PoliteComfy(app), True, 0.2
+    Api(app).cancel()
+    time.sleep(0.5)
+    assert app.comfy.calls == ["interrupt"]
+
+
+def test_bar_style_has_no_taskbar_button():
+    from craftbar.app import WS_EX_APPWINDOW, WS_EX_TOOLWINDOW, without_taskbar_button
+    ex = without_taskbar_button(WS_EX_APPWINDOW | 0x100)
+    assert ex & WS_EX_TOOLWINDOW and not ex & WS_EX_APPWINDOW and ex & 0x100

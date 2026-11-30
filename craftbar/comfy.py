@@ -28,6 +28,27 @@ class ComfyUnavailable(RuntimeError):
     pass
 
 
+def listening_pids(netstat_text: str, port: int) -> set[int]:
+    """PIDs listening on `port` in `netstat -ano` output (IPv4 and IPv6)."""
+    pids = set()
+    for line in netstat_text.splitlines():
+        parts = line.split()
+        if len(parts) >= 5 and parts[0] == "TCP" and parts[3] == "LISTENING" and parts[1].rsplit(":", 1)[-1] == str(port):
+            pids.add(int(parts[4]))
+    return pids
+
+
+def _netstat() -> str:
+    return subprocess.run(["netstat", "-ano", "-p", "TCP"], capture_output=True, text=True, errors="replace",
+                          creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0)).stdout +         subprocess.run(["netstat", "-ano", "-p", "TCPv6"], capture_output=True, text=True, errors="replace",
+                       creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0)).stdout
+
+
+def _kill(pid: int) -> None:
+    subprocess.run(["taskkill", "/PID", str(pid), "/T", "/F"], capture_output=True,
+                   creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))
+
+
 class ComfyError(RuntimeError):
     pass
 
@@ -38,6 +59,7 @@ class ComfyClient:
         self.autostart = autostart
         self.client_id = uuid.uuid4().hex
         self._start_lock = threading.Lock()  # the startup thread and a first click must not both start it
+        self.cancel_requested = False
 
     # ---- server -------------------------------------------------------------
     def alive(self) -> bool:
@@ -69,6 +91,21 @@ class ComfyClient:
                 return
             time.sleep(1)
         raise ComfyUnavailable(f"ComfyUI ne répond pas (voir {COMFY_LOG})")
+
+    def stop(self, netstat=_netstat, kill=_kill, timeout: float = 15) -> None:
+        """Stop the ComfyUI server on this port, whoever started it (its process tree: nothing else)."""
+        port = urllib.parse.urlsplit(self.url).port or 80
+        for pid in listening_pids(netstat(), port):
+            kill(pid)
+        t0 = time.time()
+        while time.time() - t0 < timeout and self.alive():
+            time.sleep(0.5)
+
+    def restart(self, timeout: float = 180) -> None:
+        """Stop then start ComfyUI (a fresh process: cancels a stuck job, reloads the custom nodes)."""
+        with self._start_lock:
+            self.stop()
+        self.ensure_running(timeout=timeout)
 
     # ---- api ------------------------------------------------------------------
     def _json(self, path, data=None):
@@ -113,9 +150,12 @@ class ComfyClient:
                 pass
 
     def run(self, prompt: dict, on_progress: Callable[[float], None] | None = None) -> list[Image.Image]:
+        self.cancel_requested = False
         try:
             return self._run(prompt, on_progress)
         except (websocket.WebSocketException, OSError) as e:  # ComfyUI died or was closed mid-run
+            if self.cancel_requested:   # stopped on purpose to end a job that ignored the interrupt
+                raise ComfyError("Annulé") from e
             raise ComfyUnavailable(f"La connexion à ComfyUI a été perdue (voir {COMFY_LOG})") from e
 
     def _run(self, prompt, on_progress):
@@ -159,6 +199,7 @@ class ComfyClient:
         return images
 
     def interrupt(self) -> None:
+        self.cancel_requested = True
         try:
             self._json("/interrupt", {})
         except (ComfyError, ComfyUnavailable):

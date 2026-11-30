@@ -19,6 +19,7 @@ from . import __version__, update
 from .config import PATHS, REPO
 from .controller import BAR_SIZE, layout
 from .pc import PhotoCraft, PhotoCraftUnavailable, _foreground_pid, _photocraft_window, photocraft_hwnd
+from .tray import Tray
 
 log = logging.getLogger("barre")
 UI = Path(__file__).parent / "ui" / "index.html"
@@ -41,6 +42,14 @@ HWND_TOPMOST = W.HWND(-1)
 HWND_NOTOPMOST = W.HWND(-2)
 GWLP_HWNDPARENT = -8
 SWP_NOSIZE, SWP_NOACTIVATE, SWP_NOZORDER = 0x0001, 0x0010, 0x0004
+user32.GetWindowLongPtrW.argtypes = [W.HWND, ctypes.c_int]
+user32.GetWindowLongPtrW.restype = ctypes.c_ssize_t
+GWL_EXSTYLE, WS_EX_TOOLWINDOW, WS_EX_APPWINDOW = -20, 0x00000080, 0x00040000
+
+
+def without_taskbar_button(ex_style: int) -> int:
+    """A tool window, like a floating panel: no taskbar button (the tray icon stands for the bar)."""
+    return (ex_style | WS_EX_TOOLWINDOW) & ~WS_EX_APPWINDOW
 
 
 def centered(rect, size):
@@ -75,6 +84,7 @@ class App:
         self.session_text = ""
         self.dragging = False
         self.busy_until = 0.0
+        self.cancel_grace = 10.0  # s after "Annuler" before a job that ignores it is ended by restarting ComfyUI
         self.drag_until = 0.0
         self.state = None
         self.pushed = None
@@ -104,6 +114,8 @@ class App:
             if self.hwnd:  # Windows 11 rounded corners (DWMWA_WINDOW_CORNER_PREFERENCE = ROUND)
                 pref = ctypes.c_int(2)
                 ctypes.windll.dwmapi.DwmSetWindowAttribute(self.hwnd, 33, ctypes.byref(pref), 4)
+                ex = user32.GetWindowLongPtrW(self.hwnd, GWL_EXSTYLE)
+                user32.SetWindowLongPtrW(self.hwnd, GWL_EXSTYLE, without_taskbar_button(ex))
         return self.hwnd
 
     def _attach(self):
@@ -460,7 +472,24 @@ class Api:
         a.pushed = None
 
     def cancel(self):
-        self._app.comfy.interrupt()
+        """Interrupt the running job; one that ignores it (a single long GPU call that spilled into shared
+        memory) is ended by restarting ComfyUI after a short grace."""
+        a = self._app
+        a.comfy.interrupt()
+
+        def watchdog():
+            end = time.time() + a.cancel_grace
+            while time.time() < end:
+                if not a.busy:
+                    return
+                time.sleep(0.25)
+            if a.busy:
+                a._message("Arrêt forcé : relance de ComfyUI…")
+                try:
+                    a.comfy.restart()
+                except Exception as e:
+                    a._message(str(e)[:120], error=True)
+        threading.Thread(target=watchdog, daemon=True).start()
 
     def inverse(self):
         self._safe("select.inverse")
@@ -483,6 +512,9 @@ class Api:
 
     def set_hair_refine(self, on):
         self._app.actions.hair_refine = bool(on)
+
+    def set_cutout_as_mask(self, on):
+        self._app.actions.cutout_as_mask = bool(on)
 
     def set_native(self, on):
         self._app.actions.use_native = bool(on)
@@ -575,10 +607,18 @@ def main():
     threading.Thread(target=lambda: app.comfy.ensure_running(timeout=180), daemon=True).start()
 
     def start_threads():
+        try:
+            app.tray = Tray(app)
+            app.tray.start()
+        except Exception:   # the bar works without its tray icon
+            traceback.print_exc()
         threading.Thread(target=app.poll_loop, daemon=True).start()
         if not update.is_dev_checkout(REPO):
             threading.Thread(target=app.update_loop, daemon=True).start()
     webview.start(start_threads)
+    tray = getattr(app, "tray", None)
+    if tray is not None and tray.icon is not None:
+        tray.icon.stop()   # no ghost icon left next to the clock
 
 
 if __name__ == "__main__":
