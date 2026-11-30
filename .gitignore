@@ -9,3 +9,4 @@ config.toml
 *.part
 installer/bin/
 dist/
+*.egg-info/
