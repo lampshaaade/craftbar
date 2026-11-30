@@ -900,8 +900,8 @@ function Initialize-Desktop($Data) {
     }
     $script:Desktop = $install
     $desktopDirs = @(Get-DesktopModelDirs $config $install)
-    $own = Join-Path $script:RootPath "models"
-    $script:ModelSearchDirs = @($desktopDirs) + @($own)
+    # only the folders Desktop's ComfyUI sees (a model left in <D>\models would be found but never loaded)
+    $script:ModelSearchDirs = @($desktopDirs)
     # Desktop's own server (when the user opens Desktop) sees only Desktop's model folders: models go there.
     $script:ModelsBase = if ($desktopDirs.Count) { $desktopDirs[0] } else { Join-Path $install.InstallPath "ComfyUI\models" }
     Write-Log "ComfyUI Desktop: $($install.InstallPath) ($($install.Version)), models to $($script:ModelsBase)"

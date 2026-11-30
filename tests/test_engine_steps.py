@@ -712,3 +712,18 @@ def test_desktop_rerun_changes_nothing(tmp_path):
     assert [(root / "CraftBar" / "config.toml").read_text(encoding="utf-8"),
             (root / "logs" / "desktop-files.txt").read_text(encoding="utf-8")] == first
     assert first[0].count("[comfy]") == 1
+
+
+def test_desktop_ignores_models_only_in_craftbars_own_folder(tmp_path):
+    """A model left in <D>/models by an earlier separate install is invisible to Desktop's ComfyUI: it must
+    still be put in Desktop's model folder."""
+    d = _desktop_setup(tmp_path)
+    old = tmp_path / "D" / "models" / "checkpoints" / "sam.safetensors"
+    old.parent.mkdir(parents=True)
+    old.write_bytes(d["sam"])
+    try:
+        code, progress, _ = _run_desktop(tmp_path, d)
+    finally:
+        d["stop"]()
+    assert code == 0, progress
+    assert (d["shared"] / "checkpoints" / "sam.safetensors").read_bytes() == d["sam"]
