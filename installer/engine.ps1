@@ -11,7 +11,11 @@ param(
     [string]$Uv,
     [string]$CodeDir,   # the bar's code folder (default <Root>\CraftBar): venv and ComfyUI node link
     [ValidateSet("fr", "en")][string]$Lang = "fr",
-    [int]$OwnerPid = 0  # the process the wizard watches (bootstrap.ps1): written as pid= in the progress file
+    [int]$OwnerPid = 0, # the process the wizard watches (bootstrap.ps1): written as pid= in the progress file
+    [ValidateSet("portable", "desktop")][string]$ComfyMode = "portable",   # desktop: install on ComfyUI Desktop
+    [string]$DesktopId = "",
+    [ValidateSet("desktop", "craftbar")][string]$ModelsTo = "desktop",     # where missing models go
+    [string]$DesktopConfig = ""   # Desktop's settings folder (default %APPDATA%\Comfy Desktop)
 )
 
 $ErrorActionPreference = "Stop"
@@ -19,6 +23,7 @@ Set-StrictMode -Version 2
 
 # A PowerShell 7 parent can leave its module folders first in PSModulePath; 5.1 must load its own.
 $env:PSModulePath = "$PSHOME\Modules;" + $env:PSModulePath
+. (Join-Path $PSScriptRoot "desktop.ps1")
 
 $script:Messages = @{
     fr = @{
@@ -37,6 +42,9 @@ $script:Messages = @{
         step_error    = "Erreur pendant « {0} » : {1}"
         env_label     = "Environnement Python"
         config_label  = "Configuration de ComfyUI"
+        desktop_label = "ComfyUI Desktop : nœuds de CraftBar"
+        desktop_none  = "ComfyUI Desktop introuvable ({0}). Relancez l'installation et choisissez un autre ComfyUI."
+        desktop_old   = "ComfyUI {0} (Comfy Desktop) est trop ancien pour CraftBar, qui demande la version {1} ou plus récente. Mettez ComfyUI à jour dans Comfy Desktop, puis relancez l'installation."
         need_close    = "PhotoCraft est ouvert. Enregistrez votre travail puis fermez PhotoCraft pour qu'il puisse être mis à jour."
         no_7zip       = "7-Zip (7zr.exe) introuvable : impossible d'extraire {0}."
         no_uv         = "uv.exe introuvable : impossible de préparer l'environnement Python."
@@ -62,6 +70,9 @@ $script:Messages = @{
         step_error    = 'Error while installing “{0}”: {1}'
         env_label     = "Python environment"
         config_label  = "ComfyUI configuration"
+        desktop_label = "ComfyUI Desktop: CraftBar's nodes"
+        desktop_none  = "ComfyUI Desktop not found ({0}). Run the installer again and choose another ComfyUI."
+        desktop_old   = "ComfyUI {0} (Comfy Desktop) is too old for CraftBar, which needs version {1} or newer. Update ComfyUI in Comfy Desktop, then run the installer again."
         need_close    = "PhotoCraft is open. Save your work, then close PhotoCraft so that it can be updated."
         no_7zip       = "7-Zip (7zr.exe) not found: cannot extract {0}."
         no_uv         = "uv.exe not found: cannot set up the Python environment."
@@ -614,6 +625,24 @@ function Read-TextFile([string]$Path) {
 function Install-FileComponent($Component) {
     $dest = Join-Path $script:RootPath $Component.dest
     $size = [long]$Component.size
+    if ($script:Desktop -and ([string]$Component.dest) -like "models\*") {
+        $rel = ([string]$Component.dest).Substring(7)
+        $found = Find-ExistingModel $script:ModelSearchDirs $rel $size ([string]$Component.sha256)
+        if ($found.status -eq "found") {
+            Write-Log "already there: $($found.path)"
+            $script:State.all_done = [long]$script:State.all_done + $size
+            return
+        }
+        if ($found.status -eq "homonym") {
+            # another file of that name is the user's: ours goes beside it, the bar is told its name
+            $leaf = Split-Path $rel -Leaf
+            $rel = Join-Path (Split-Path $rel -Parent) (Join-Path "craftbar" $leaf)
+            $script:ModelNames[$leaf] = "craftbar/$leaf"
+            Write-BarConfig
+        }
+        $dest = Join-Path $script:ModelsBase $rel
+        if ($script:ModelsToDesktop) { Add-DesktopFile "model|$dest" }
+    }
     if ($size -gt 0 -and [IO.File]::Exists($dest) -and (New-Object IO.FileInfo($dest)).Length -eq $size) {
         Write-Log "present: $dest"
         $script:State.all_done = [long]$script:State.all_done + $size
@@ -645,7 +674,7 @@ function Install-CodeComponent($Component) {
     Stop-IfCancelRequested
     Stop-AppProcesses
     [void][IO.Directory]::CreateDirectory($dest)
-    Invoke-Robocopy $source $dest ([string]$Component.label) @("/MIR", "/XD", ".venv", ".git", "/XF", "config.toml")
+    Invoke-Robocopy $source $dest ([string]$Component.label) @("/MIR", "/XD", ".venv", ".git", "/XF", "config.toml", "extra_model_paths.yaml")
     Remove-Tree $tmp
     [IO.File]::Delete($archive)
     Write-TextFile $versionFile $version
@@ -784,6 +813,109 @@ function Get-ExtraModelPaths([string]$Models) {
     return ($lines -join "`n") + "`r`n"
 }
 
+# custom_nodes\craftbar_nodes -> the bar's nodes. True when the link is (now) there.
+function Set-NodesJunction([string]$Nodes) {
+    $link = Join-Path $Nodes "craftbar_nodes"
+    $target = Join-Path $script:CodeDir "comfy_nodes\craftbar_nodes"
+    if (-not [IO.Directory]::Exists($target)) {
+        Write-Log "no $target : custom node not linked"
+        return $false
+    }
+    $item = $null
+    try { $item = Get-Item -LiteralPath $link -Force -ErrorAction Stop } catch { }
+    if ($item) {
+        if (-not ($item.Attributes -band [IO.FileAttributes]::ReparsePoint)) {
+            Write-Log "$link is a real folder: left alone"
+            return $false
+        }
+        $points = [string](@($item.Target) | Select-Object -First 1)
+        if ($points.TrimEnd('\') -ieq $target) {
+            Write-Log "custom node already linked"
+            return $true
+        }
+        Write-Log "replacing the stale link $link -> $points"
+        [IO.Directory]::Delete($link)   # the link only, never what it points to
+    }
+    [void][IO.Directory]::CreateDirectory($Nodes)
+    New-Item -ItemType Junction -Path $link -Target $target | Out-Null
+    Write-Log "custom node linked: $link -> $target"
+    return $true
+}
+
+# ---------------------------------------------------------------- ComfyUI Desktop
+
+# What CraftBar adds at Desktop's (the nodes link, models put in its folders), for the uninstaller.
+function Add-DesktopFile([string]$Line) {
+    $list = Join-Path $script:RootPath "logs\desktop-files.txt"
+    $lines = @()
+    if ([IO.File]::Exists($list)) { $lines = @([IO.File]::ReadAllLines($list, [Text.Encoding]::UTF8)) }
+    if ($lines -contains $Line) { return }
+    [IO.File]::AppendAllText($list, "$Line`r`n", (New-Object Text.UTF8Encoding $false))
+}
+
+# The bar's settings for Desktop, in a block of <CodeDir>\config.toml that only the installer writes.
+function Write-BarConfig() {
+    $file = Join-Path $script:CodeDir "config.toml"
+    $begin = "# --- installer: comfy ---"
+    $end = "# --- end installer: comfy ---"
+    $block = @($begin, "[comfy]", 'mode = "desktop"', ('install_id = "' + $script:Desktop.Id + '"'))
+    if (-not $script:ModelsToDesktop) {
+        $block += ('extra_model_paths = "' + (Join-Path $script:CodeDir "extra_model_paths.yaml").Replace('\', '/') + '"')
+    }
+    if ($script:ModelNames.Count) {
+        $block += "[models]"
+        foreach ($k in ($script:ModelNames.Keys | Sort-Object)) { $block += ('"' + $k + '" = "' + $script:ModelNames[$k] + '"') }
+    }
+    $block += $end
+    $kept = @()
+    $current = Read-TextFile $file
+    if ($null -ne $current) {
+        $inside = $false
+        foreach ($line in ($current -split "`r?`n")) {
+            if ($line -eq $begin) { $inside = $true; continue }
+            if ($line -eq $end) { $inside = $false; continue }
+            if (-not $inside) { $kept += $line }
+        }
+        while ($kept.Count -and $kept[-1] -eq "") { $kept = @($kept | Select-Object -First ($kept.Count - 1)) }
+    }
+    $text = (@($kept) + @($block)) -join "`r`n"
+    Write-TextFile $file ($text.TrimStart() + "`r`n") $false
+}
+
+# Pseudo-item "desktop-config": CraftBar's nodes linked into the Desktop install, the bar's settings, and
+# CraftBar's own model folder declared for the hidden ComfyUI when the models go there.
+function Install-DesktopConfig($Component) {
+    $nodes = Join-Path $script:Desktop.InstallPath "ComfyUI\custom_nodes"
+    if (Set-NodesJunction $nodes) { Add-DesktopFile ("junction|" + (Join-Path $nodes "craftbar_nodes")) }
+    if (-not $script:ModelsToDesktop) {
+        [void][IO.Directory]::CreateDirectory($script:ModelsBase)
+        Write-TextFile (Join-Path $script:CodeDir "extra_model_paths.yaml") (Get-ExtraModelPaths $script:ModelsBase) $true
+    }
+    Write-BarConfig
+}
+
+# Desktop mode: the chosen install, refused when too old for CraftBar; where models are looked for and go.
+function Initialize-Desktop($Data) {
+    $script:Desktop = $null
+    $script:ModelNames = @{}
+    if ($ComfyMode -ne "desktop") { return }
+    $config = if ($DesktopConfig) { $DesktopConfig } else { Get-DefaultDesktopConfig }
+    $install = @(Get-DesktopInstalls $config | Where-Object { $_.Id -eq $DesktopId }) | Select-Object -First 1
+    if (-not $install) { throw (New-EngineError (Get-Text "desktop_none" $DesktopId)) }
+    $minimum = [string](Get-Field $Data "min_comfyui")
+    if (-not $minimum) { $minimum = $MinComfyVersion }
+    if ($install.Version -and (Compare-ComfyVersion $install.Version $minimum) -lt 0) {
+        throw (New-EngineError (Get-Text "desktop_old" $install.Version $minimum))
+    }
+    $script:Desktop = $install
+    $desktopDirs = @(Get-DesktopModelDirs $config $install)
+    $own = Join-Path $script:RootPath "models"
+    $script:ModelSearchDirs = @($desktopDirs) + @($own)
+    $script:ModelsToDesktop = ($ModelsTo -eq "desktop") -and $desktopDirs.Count -gt 0
+    $script:ModelsBase = if ($script:ModelsToDesktop) { $desktopDirs[0] } else { $own }
+    Write-Log "ComfyUI Desktop: $($install.InstallPath) ($($install.Version)), models to $($script:ModelsBase)"
+}
+
 # Pseudo-item "comfyui-config": extra_model_paths.yaml (as install.ps1 writes it) and the
 # custom_nodes\craftbar_nodes junction to the bar's nodes.
 function Install-ComfyConfig($Component) {
@@ -803,31 +935,7 @@ function Install-ComfyConfig($Component) {
         Write-Log "extra_model_paths.yaml written"
     }
 
-    $nodes = Join-Path $inner "custom_nodes"
-    $link = Join-Path $nodes "craftbar_nodes"
-    $target = Join-Path $script:CodeDir "comfy_nodes\craftbar_nodes"
-    if (-not [IO.Directory]::Exists($target)) {
-        Write-Log "no $target : custom node not linked"
-        return
-    }
-    $item = $null
-    try { $item = Get-Item -LiteralPath $link -Force -ErrorAction Stop } catch { }
-    if ($item) {
-        if (-not ($item.Attributes -band [IO.FileAttributes]::ReparsePoint)) {
-            Write-Log "$link is a real folder: left alone"
-            return
-        }
-        $points = [string](@($item.Target) | Select-Object -First 1)
-        if ($points.TrimEnd('\') -ieq $target) {
-            Write-Log "custom node already linked"
-            return
-        }
-        Write-Log "replacing the stale link $link -> $points"
-        [IO.Directory]::Delete($link)   # the link only, never what it points to
-    }
-    [void][IO.Directory]::CreateDirectory($nodes)
-    New-Item -ItemType Junction -Path $link -Target $target | Out-Null
-    Write-Log "custom node linked: $link -> $target"
+    [void](Set-NodesJunction (Join-Path $inner "custom_nodes"))
 }
 
 # kind -> handler; components of a kind without a handler are marked skipped.
@@ -838,6 +946,7 @@ $script:KindHandlers = @{
     zip            = { param($c) Install-ZipComponent $c }
     env            = { param($c) Install-PythonEnv $c }
     "comfy-config" = { param($c) Install-ComfyConfig $c }
+    "desktop-config" = { param($c) Install-DesktopConfig $c }
 }
 
 function Get-Field($Object, [string]$Name) {
@@ -876,8 +985,10 @@ function Invoke-Engine() {
     if (-not $Manifest) { throw (New-EngineError (Get-Text "no_manifest")) }
     $data = Read-Manifest $Manifest
     $script:State.version = [string]$data.version
+    Initialize-Desktop $data
 
     $skipList = @($Skip -split "[,;\s]+" | Where-Object { $_ })
+    if ($script:Desktop) { $skipList += "comfyui" }   # Desktop's own ComfyUI is used
     # Pseudo-items: the Python environment after the code, ComfyUI's configuration after ComfyUI.
     $steps = New-Object System.Collections.ArrayList
     foreach ($c in @($data.components)) {
@@ -885,6 +996,9 @@ function Invoke-Engine() {
         if ($c.kind -eq "code") {
             [void]$steps.Add([pscustomobject]@{ id = "env"; label = (Get-Text "env_label"); kind = "env"
                                                 size = 0; dest = [string]$c.dest })
+        } elseif ($c.kind -eq "7z" -and $c.id -eq "comfyui" -and $script:Desktop) {
+            [void]$steps.Add([pscustomobject]@{ id = "desktop-config"; label = (Get-Text "desktop_label")
+                                                kind = "desktop-config"; size = 0; dest = "" })
         } elseif ($c.kind -eq "7z" -and $c.id -eq "comfyui") {
             [void]$steps.Add([pscustomobject]@{ id = "comfyui-config"; label = (Get-Text "config_label")
                                                 kind = "comfy-config"; size = 0; dest = [string]$c.dest
